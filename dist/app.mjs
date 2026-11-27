@@ -12,6 +12,7 @@ import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
   updateTrackSettings, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile, checkSongFile, checkSheetFile } from './song-files.mjs';
 import { googleConfig } from './config.mjs';
+import { chordTransposer, transposeChart } from './transpose.mjs';
 
 const $ = id => document.getElementById(id);
 const player = new Player();
@@ -22,6 +23,7 @@ const folderKey = 'reenis.folder.v1';
 const demoKey = 'reenis.demo.v2';
 const scoreTextKey = 'reenis.score-text.v1';
 const countKey = 'reenis.count-in.v1';
+const notationKey = 'reenis.chord-notation.v1';
 const emptySong = { ...defaults, id: null };
 const cleanSheet = ({ title, bpm, meter, unit, offset, chart }) => ({ title, bpm, meter, unit, offset, chart });
 const iconPaths = {
@@ -60,6 +62,20 @@ function writeLocal(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* usable for this session */ }
 }
 
+const notationOptions = ['auto', 'finnish-b', 'finnish-bb', 'international'];
+const storedNotation = readLocal(notationKey);
+let chordNotation = notationOptions.includes(storedNotation) ? storedNotation : 'auto';
+const viewShifts = new Map();
+const shiftKey = id => 'reenis.chord-shift.v1:' + id;
+function viewShift() {
+  if (!song.id) return 0;
+  if (!viewShifts.has(song.id)) {
+    const shift = readLocal(shiftKey(song.id));
+    viewShifts.set(song.id, Number.isInteger(shift) && Math.abs(shift) <= 11 ? shift : 0);
+  }
+  return viewShifts.get(song.id);
+}
+
 const cachedDemo = readLocal(demoKey);
 try { if (cachedDemo) Object.assign(demo, cleanSheet(readSheet(cachedDemo))); } catch { /* use original demo */ }
 const config = googleConfig;
@@ -78,6 +94,7 @@ let editMode = 'edit';
 let importDraft = null;
 let waitingRestore = null;
 let chart;
+let viewChord = symbol => symbol;
 let measures = [];
 let barDuration = 0;
 let activeMeasure = null;
@@ -201,6 +218,8 @@ function renderRoom() {
   $('ensemble-button').disabled = savingQuick;
   $('edit').disabled = !canEditSong() || !canEditChart();
   $('chart-import').disabled = $('edit').disabled;
+  $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
+    !chart?.rows.some(row => row.bars?.some(bar => bar.words.some(word => word.chord)));
   $('timing').disabled = !canEditSong() || (song.id !== 'demo' && !canUseFile(songStorage?.configFile));
   updateQuickAvailability();
 }
@@ -608,7 +627,9 @@ function redrawScore() {
   const columns = width >= 865 ? 4 : width >= 600 ? 3 : width >= 390 ? 2 : 1;
   if (scoreColumns === columns) return;
   scoreColumns = columns;
-  const lyrics = $('score-text').checked ? chart.rows.flatMap(row => row.bars ?? []) : [];
+  const lyrics = $('score-text').checked ? chart.rows.flatMap(row => (row.bars ?? []).map(bar => ({
+    ...bar, words: bar.words.map(word => ({ ...word, chord: viewChord(word.chord) }))
+  }))) : [];
   scoreBars = renderNotation($('score'), scoreData, song.meter, columns, seekBar, lyrics);
   activeScoreBar = null;
   updateTime(true);
@@ -889,6 +910,9 @@ async function changeTempo(rate) {
 function renderSheet(resetScroll = true) {
   closeQuickEdit();
   chart = parseChart(song.chart);
+  const shift = viewShift();
+  viewChord = chordTransposer(song.chart, shift, chordNotation);
+  $('transpose').textContent = 'Transponoi' + (shift ? ' ' + (shift > 0 ? '+' : '') + shift : '');
   barDuration = barLength(song);
   measures = [];
   activeMeasure = null;
@@ -959,15 +983,16 @@ function renderSheet(resetScroll = true) {
       const editLyrics = () => openQuickEdit(button, { type: 'lyrics', bar: bar.index }, text);
       let chordIndex = 0;
       const renderChord = (word, index) => {
-        const chord = el('span', 'chord', word.chord);
+        const chord = el('span', 'chord', viewChord(word.chord));
         if (!word.chord) return chord;
         const edit = { type: 'chord', bar: bar.index, chord: index ?? chordIndex++ };
         chord.dataset.chord = '';
-        chord.ondblclick = () => openQuickEdit(button, edit, word.chord);
+        const editChord = () => openQuickEdit(button, edit, word.chord, chord.textContent !== word.chord);
+        chord.ondblclick = editChord;
         chord.onkeydown = event => {
           if (!['F2', 'Enter', ' '].includes(event.key) || !canQuickEdit()) return;
           event.preventDefault();
-          openQuickEdit(button, edit, word.chord);
+          editChord();
         };
         chord.onpointerdown = event => dragQuickChord(event, chord, button, canQuickEdit,
           target => { void saveQuickEdit({ ...edit, ...target, type: 'move' }); });
@@ -991,10 +1016,10 @@ function renderSheet(resetScroll = true) {
             const chord = renderChord(word, index);
             const available = laneEnds.findIndex(end => end <= column);
             const lane = available < 0 ? laneEnds.length : available;
-            laneEnds[lane] = column + Math.ceil((word.chord.length + 1) / 1.5);
+            laneEnds[lane] = column + Math.ceil((chord.textContent.length + 1) / 1.5);
             chord.style.gridColumn = column + ' / -1';
             chord.style.gridRow = lane + 1;
-            chord.title = word.chord;
+            chord.title = chord.textContent;
             track.append(chord);
           }
           button.append(track);
@@ -1078,7 +1103,7 @@ function closeQuickEdit() {
   quickForm = null;
 }
 
-function openQuickEdit(measure, edit, value) {
+function openQuickEdit(measure, edit, value, transposed = false) {
   if (!canQuickEdit()) return;
   clearTimeout(seekClick);
   closeQuickEdit();
@@ -1087,7 +1112,10 @@ function openQuickEdit(measure, edit, value) {
   input.type = 'text';
   input.value = value;
   input.maxLength = edit.type === 'chord' ? 24 : Math.max(value.length, 1000);
-  input.setAttribute('aria-label', edit.type === 'chord' ? 'Muokkaa sointua' : 'Muokkaa tahdin sanoja');
+  const label = transposed ? 'Muokkaa sointusivun alkuperäistä sointua' :
+    edit.type === 'chord' ? 'Muokkaa sointua' : 'Muokkaa tahdin sanoja';
+  input.setAttribute('aria-label', label);
+  if (transposed) input.title = label;
   const save = el('button', 'button small primary', 'Tallenna');
   const cancel = el('button', 'icon-button quick-cancel');
   cancel.type = 'button';
@@ -1177,6 +1205,7 @@ async function saveVisualChart() {
   savingChart = true;
   $('chart-save').disabled = true;
   $('chart-cancel').disabled = true;
+  $('chart-transpose').disabled = true;
   $('chart-edit-sheet').inert = true;
   $('chart-edit-error').textContent = '';
   try {
@@ -1189,6 +1218,7 @@ async function saveVisualChart() {
     savingChart = false;
     $('chart-save').disabled = false;
     $('chart-cancel').disabled = false;
+    $('chart-transpose').disabled = false;
     $('chart-edit-sheet').inert = false;
   }
 }
@@ -1401,6 +1431,7 @@ async function openSong(folder, promptIfMissing = true) {
   $('play').disabled = true;
   $('edit').disabled = true;
   $('chart-import').disabled = true;
+  $('transpose').disabled = true;
   $('export').disabled = true;
   $('add-track').disabled = true;
   renderPracticeControls();
@@ -1973,6 +2004,82 @@ $('score-track').onchange = () => {
 $('add-track').onclick = () => openTrackEditor();
 $('search').oninput = renderLibrary;
 $('edit').onclick = () => setChartEditing(true);
+
+const transposeDialog = $('transpose-dialog');
+const transposeForm = $('transpose-form');
+let transposeDraft = null;
+
+function previewTranspose() {
+  const { semitones, notation, sourceNotation } = transposeForm.elements;
+  const shift = semitones.valueAsNumber;
+  const source = transposeDraft ?? song.chart;
+  const result = transposeDraft === null
+    ? transposeChart(source, shift, notation.value)
+    : transposeChart(source, shift, 'auto', sourceNotation.value);
+  const preview = result.examples.map(([before, after]) => before + ' → ' + after);
+  $('transpose-preview').textContent = preview.join(' · ');
+  const changed = transposeDraft === null
+    ? shift !== viewShift() || notation.value !== chordNotation
+    : result.chart !== source;
+  $('transpose-save').disabled = !semitones.validity.valid || !changed;
+  return result.chart;
+}
+
+function openTranspose(draft) {
+  closeQuickEdit();
+  transposeDraft = draft;
+  const shared = draft !== null;
+  const { semitones, notation, sourceNotation } = transposeForm.elements;
+  semitones.value = shared ? 0 : viewShift();
+  notation.value = chordNotation;
+  sourceNotation.value = 'auto';
+  $('transpose-title').textContent = shared ? 'Transponoi sointusivua' : 'Transponoi oma näkymä';
+  $('transpose-notation').hidden = shared;
+  $('transpose-source-notation').hidden = !shared;
+  $('transpose-scope').textContent = shared
+    ? 'Muutos tulee sointusivun luonnokseen. Tallenna sointusivu, kun haluat jakaa muutoksen.'
+    : 'Siirto muistetaan tälle biisille tässä selaimessa. Sävelnimien valinta koskee omaa näkymää kaikissa biiseissä.';
+  $('transpose-save').textContent = shared ? 'Käytä luonnoksessa' : 'Käytä omassa näkymässä';
+  previewTranspose();
+  transposeDialog.showModal();
+}
+
+$('transpose').onclick = () => {
+  if (!$('transpose').disabled && !busy && !editingChart) openTranspose(null);
+};
+$('chart-transpose').onclick = () => {
+  if (!editingChart || savingChart) return;
+  $('chart-edit-error').textContent = '';
+  try { openTranspose(visualEditor.source); }
+  catch (error) { $('chart-edit-error').textContent = friendlyError(error); }
+};
+transposeForm.oninput = previewTranspose;
+transposeForm.onsubmit = event => {
+  event.preventDefault();
+  if (busy || !song.id || !transposeDialog.open) return;
+  const source = previewTranspose();
+  if ($('transpose-save').disabled) return;
+  if (transposeDraft !== null) {
+    if (!editingChart || savingChart) return;
+    visualEditor.open(source, song.meter);
+    visualEditor.render();
+  } else {
+    const { semitones, notation } = transposeForm.elements;
+    const shift = semitones.valueAsNumber;
+    chordNotation = notation.value;
+    viewShifts.set(song.id, shift);
+    writeLocal(shiftKey(song.id), shift);
+    writeLocal(notationKey, chordNotation);
+    renderSheet(false);
+    renderPracticeControls();
+    scoreColumns = 0;
+    redrawScore();
+    updateTime(true);
+  }
+  transposeDraft = null;
+  transposeDialog.close();
+};
+
 $('chart-import').onclick = () => {
   if ($('chart-import').disabled) return;
   closeQuickEdit();

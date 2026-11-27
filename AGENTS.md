@@ -30,6 +30,8 @@ Sovelluksen `chart`-tekstissä HTML-kommentit säilyttävät metatiedot. `reenis
 
 Toiston paikat, silmukat ja kappaleen pituus lasketaan alkuperäisen äänen ajassa. Hidastus muuttaa soittimen puskureita ja ajan etenemisnopeutta. Tahtien kesto lasketaan temposta, tahtilajista ja BPM:n sykearvosta. Biisin `offset` on ensimmäisen tahdin alku sekunteina.
 
+`transpose.mjs` käsittelee sointujen perus- ja bassosävelet. Treeninäkymän siirto tallentuu selaimeen biisikohtaisesti ja treeninäkymän sävelnimet selaimen yhteisenä valintana. Sointusivu ja Google Docs -vienti käyttävät jaettua lähdettä. Muokkausnäkymän transponointi muuttaa luonnosta ja tallentuu jaettuun lähteeseen sointusivun normaalilla tallennuksella.
+
 ## Yhteissoitto ja osoitteet
 
 Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa ja laskevat playheadin aloitusajasta laitteen järjestelmäkellon perusteella. Ajan kulkua mitataan monotonisella kellolla. Drive-päivitysten vastaanottoaika kertoo yhteyden tuoreudesta. Ääni kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.

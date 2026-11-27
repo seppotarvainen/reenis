@@ -36,6 +36,7 @@
           <button type="button" id="lyrics-view" aria-pressed="true" aria-controls="sheet">Sanat</button>
           <button type="button" id="score-view" aria-pressed="false" aria-controls="score-panel">Nuotit</button>
         </div>
+        <button class="button small" id="transpose" type="button" aria-haspopup="dialog" disabled>Transponoi</button>
         <button class="button small" id="performance" aria-pressed="false"><span data-icon="expand"></span><span id="performance-label">Soittotila</span></button>
       </div>
     </div>
@@ -56,6 +57,7 @@
           <p class="hint">Vedä sanaa tai tavua iskulle tai iskun väliin. Shift-klikkaa välin ensimmäistä ja viimeistä sanaa ja vedä valintaa. Klikkaa sanaa muokataksesi tekstiä.</p>
           <div class="form-error" id="chart-edit-error" role="alert"></div>
           <div id="chart-edit-status" class="hint" role="status"></div>
+          <button class="button small" id="chart-transpose" type="button" aria-haspopup="dialog">Transponoi sointusivua</button>
           <button class="button small" id="chart-cancel" type="button">Peruuta</button>
           <button class="button small primary" id="chart-save" type="button">Tallenna</button>
         </div>
@@ -135,6 +137,7 @@
       <section>
         <h3>Muokkaa sanoja, sointuja ja raitoja</h3>
         <p>Tuplaklikkaa perusnäkymässä sanaa tai sointua pikamuokkausta varten. Sointuja voi vetää iskulta toiselle. <strong>Muokkaa</strong>-näkymässä voit vetää myös sanoja tai tavuviivalla erotettuja tavuja. Valitse useita sanoja Shift-klikkauksella. Tahtiviivan valikosta lisäät tai poistat tahteja.</p>
+        <p>Biisin yläreunan <strong>Transponoi</strong> muuttaa oman näkymäsi sointuja. Siirto muistetaan biisikohtaisesti tässä selaimessa. Valitse, haluatko nähdä alennetun H:n muodossa B vai Bb. Muokkausnäkymän <strong>Transponoi sointusivua</strong> muuttaa jaettua sointusivua, kun tallennat sen. Äänitteet ja MIDI-nuotit säilyvät alkuperäisessä sävellajissa.</p>
         <p>Anna saman kaavan osioille yhteinen tunniste. <strong>Päivitä muut</strong> kopioi tämän osion soinnut muihin. <strong>Päivitä tämä</strong> kopioi ensimmäisestä toisesta saman tunnisteen osiosta. <strong>Tuo</strong> korvaa koko sointusivun ja <strong>Vie Google Docsiin</strong> tekee siitä jaettavan asiakirjan biisikansioon.</p>
         <p>Mikserissä voit lisätä raidan tai avata raidan muokkauksen, jossa voit korvata äänitiedoston ja liittää MIDI-tiedoston.</p>
       </section>
@@ -192,6 +195,33 @@
     </form>
   </dialog>
   <div id="notice" class="notice" role="status" hidden></div>
+  <dialog id="transpose-dialog" aria-labelledby="transpose-title">
+    <form id="transpose-form">
+      <div class="dialog-head"><h2 id="transpose-title">Transponoi soinnut</h2><button type="button" class="icon-button" data-close="transpose-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <label>Siirto puolisävelaskelina
+        <input name="semitones" type="number" min="-11" max="11" step="1" value="0" required autofocus aria-describedby="transpose-direction">
+      </label>
+      <p class="hint" id="transpose-direction">Plus nostaa ja miinus laskee sävellajia.</p>
+      <label id="transpose-notation">Sävelnimet
+        <select name="notation">
+          <option value="auto">Automaattinen</option>
+          <option value="finnish-b">H ja B (alennettu H on B)</option>
+          <option value="finnish-bb">H ja Bb (alennettu H on Bb)</option>
+          <option value="international">B ja Bb (kansainvälinen)</option>
+        </select>
+      </label>
+      <label id="transpose-source-notation" hidden>Sointusivun nykyinen B-merkintä
+        <select name="sourceNotation">
+          <option value="auto">Automaattinen</option>
+          <option value="finnish-b">B tarkoittaa alennettua H:ta</option>
+          <option value="international">B tarkoittaa luonnollista H:ta</option>
+        </select>
+      </label>
+      <p id="transpose-preview" role="status"></p>
+      <p class="hint" id="transpose-scope"></p>
+      <div class="dialog-actions"><button type="button" class="button" data-close="transpose-dialog">Peruuta</button><button type="submit" class="button primary" id="transpose-save" disabled>Käytä</button></div>
+    </form>
+  </dialog>
   <dialog id="chart-import-dialog" aria-labelledby="chart-import-title">
     <form id="chart-import-form">
       <div class="dialog-head"><h2 id="chart-import-title">Tuo sanat ja soinnut</h2><button type="button" class="icon-button" data-close="chart-import-dialog" aria-label="Sulje" data-icon="close"></button></div>
