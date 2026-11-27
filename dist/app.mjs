@@ -1260,6 +1260,7 @@ function renderTracks() {
 }
 
 function renderSong() {
+  if (!loadJob) setSongLoadStatus();
   $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
   const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
   $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
@@ -1370,11 +1371,19 @@ async function selectedRoot(folder) {
   await refreshLibrary();
 }
 
+function setSongLoadStatus(message = '') {
+  const status = $('song-load-status');
+  status.hidden = !message;
+  status.textContent = message;
+}
+
 async function openSong(folder, promptIfMissing = true) {
   if (!drive.connected) return showDrive();
   loadJob?.abort();
   const job = new AbortController();
   loadJob = job;
+  const title = songTitle(folder.name);
+  setSongLoadStatus('Ladataan biisiä ' + title + '…');
   player.pause();
   $('play').disabled = true;
   $('edit').disabled = true;
@@ -1382,7 +1391,6 @@ async function openSong(folder, promptIfMissing = true) {
   $('export').disabled = true;
   $('add-track').disabled = true;
   renderPracticeControls();
-  const missing = [];
   try {
     const files = await drive.children(folder);
     if (job.signal.aborted) return;
@@ -1397,26 +1405,41 @@ async function openSong(folder, promptIfMissing = true) {
       lyricsFile ? drive.media(lyricsFile, job.signal, true)
         .then(response => sheetFile ? response.json().then(readReenisChart) : response.text()) : ''
     ]);
-    const data = readSongSettings(settings, songTitle(folder.name), chart);
+    const data = readSongSettings(settings, title, chart);
     const inputs = trackSources(files, data.trackSettings);
-    const buffers = [];
-    for (const { file, metadata } of inputs) {
-      try {
-        const response = await drive.media(file, job.signal);
-        const buffer = await player.context().decodeAudioData(await response.arrayBuffer());
-        buffers.push(newTrack(file.name, buffer, { ...metadata, id: file.id }));
-      } catch (error) {
+    const tracks = new Array(inputs.length);
+    let next = 0;
+    let completed = 0;
+    const showProgress = () => setSongLoadStatus('Ladataan biisiä ' + title + ' · ' + completed + '/' + inputs.length + ' raitaa käsitelty');
+    const loadTracks = async () => {
+      while (!job.signal.aborted && next < inputs.length) {
+        const index = next++;
+        const { file, metadata } = inputs[index];
+        try {
+          const response = await drive.media(file, job.signal);
+          const bytes = await response.arrayBuffer();
+          if (job.signal.aborted) return;
+          const buffer = await player.context().decodeAudioData(bytes);
+          tracks[index] = newTrack(file.name, buffer, { ...metadata, id: file.id });
+        } catch {
+          // Leave the failed track's slot empty so the others keep their order.
+        }
         if (job.signal.aborted) return;
-        missing.push(file.name);
+        completed++;
+        showProgress();
       }
-    }
+    };
+    if (inputs.length) showProgress();
+    await Promise.all(Array.from({ length: Math.min(3, inputs.length) }, loadTracks));
     if (job.signal.aborted) return;
+    const buffers = tracks.filter(Boolean);
+    const missing = inputs.filter((_, index) => !tracks[index]).map(({ file }) => file.name);
     song = { ...data, id: folder.id, folder };
     songStorage = { configFile, sheetFile, lyricsFile, settings };
     updateSongUrl(folder);
     resetTrackPlayback(buffers);
     waveform = peaksFor(buffers, player.duration);
-    if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title: songTitle(folder.name), folder });
+    if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title, folder });
     if (missing.length) notify('Raitoja ei voitu avata: ' + missing.join(', '));
     else if (inputs.some(input => input.midiIssue)) notify('Jokin MIDI-tiedosto puuttuu tai sopivia tiedostoja on useampi. Tarkista nimet tai valitse tiedostot Drivesta.');
     else if (!inputs.length) notify('Biisikansiossa ei näy ääniraitoja. Rajatuilla oikeuksilla avaa tiedostot Google-valitsimessa.');

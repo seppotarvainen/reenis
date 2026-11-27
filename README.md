@@ -15,8 +15,7 @@ REENIS_GOOGLE_PROJECT_NUMBER=
 Aja repositorion juuressa komennot ja avaa [http://localhost:8000](http://localhost:8000).
 
 ```sh
-node scripts/prepare-site.mjs
-python3 -m http.server 8000 --directory site-build
+node scripts/prepare-site.mjs && python3 -m http.server 8000 --bind localhost --directory site-build
 ```
 
 Käytä Node 24:ää. Aja valmistelukomento uudelleen, kun muutat asetuksia tai sovelluskoodia. Drivea varten salli selaimen osoite Google Cloudissa. Paikallinen HTTP-palvelin tukee myös osoitetta `/?biisi=<biisikansion-ID>`. Suorat biisipolut tarvitsevat julkaisuympäristön reitityksen.
