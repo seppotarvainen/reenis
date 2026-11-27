@@ -103,6 +103,7 @@ let inviteId = null;
 let returnToRoom = false;
 let loopStart = null;
 let loopEnd = null;
+let selectedBar = null;
 let selectedSection = null;
 let sectionButtons = [];
 let tempoJob = null;
@@ -608,8 +609,7 @@ function redrawScore() {
   if (scoreColumns === columns) return;
   scoreColumns = columns;
   const lyrics = $('score-text').checked ? chart.rows.flatMap(row => row.bars ?? []) : [];
-  scoreBars = renderNotation($('score'), scoreData, song.meter, columns,
-    index => seek(song.offset + index * barDuration), lyrics);
+  scoreBars = renderNotation($('score'), scoreData, song.meter, columns, seekBar, lyrics);
   activeScoreBar = null;
   updateTime(true);
 }
@@ -709,15 +709,21 @@ async function togglePlay(withCount = true) {
     if (room?.role === 'lead') await scheduleRoomPlay(withCount);
     else await player.start(withCount);
     if (song !== original) player.pause();
+    else if (player.playing) selectedBar = null;
     cancelAnimationFrame(frame);
     tick();
   } catch (error) { notify('Toisto ei käynnistynyt. ' + friendlyError(error)); }
   finally { starting = false; }
 }
 
-function seek(time) {
+function seekBar(index) {
+  seek(song.offset + index * barDuration, index);
+}
+
+function seek(time, bar = null) {
   if (editingChart) return;
   if (room?.role === 'guest' || room?.role === 'lead' && (player.playing || roomBusy)) return;
+  selectedBar = player.playing ? null : bar;
   if (player.playing && player.loop && (time < player.loop.start || time >= player.loop.end)) {
     player.seek(player.loop.start);
   } else {
@@ -793,6 +799,7 @@ function setPracticeLoop(start, end, range, section = null, position) {
   loopStart = start;
   loopEnd = end;
   selectedSection = section;
+  if (position !== undefined) selectedBar = null;
   player.setLoop(range, position);
   renderPracticeControls();
   updateTime(true);
@@ -822,7 +829,12 @@ function sectionButton(section) {
 function setLoopPoint(key) {
   const time = player.now();
   const start = key === 'start' ? time : loopStart;
-  const end = key === 'end' ? time : loopEnd;
+  let end = loopEnd;
+  if (key === 'end') {
+    end = selectedBar === null || player.playing
+      ? time
+      : Math.min(player.duration, song.offset + (selectedBar + 1) * barDuration);
+  }
   const range = loopRange(start, end, player.duration);
   if (!range) {
     notify('Silmukan alun ja lopun välillä pitää olla vähintään 0,1 sekuntia.');
@@ -837,6 +849,7 @@ function resetTrackPlayback(tracks) {
   resumeAfterTempo = false;
   loopStart = null;
   loopEnd = null;
+  selectedBar = null;
   selectedSection = null;
   $('speed').value = '1';
   player.use(tracks);
@@ -922,7 +935,7 @@ function renderSheet(resetScroll = true) {
       const label = 'Tahti ' + (bar.index + 1);
       button.setAttribute('role', 'group');
       button.setAttribute('aria-label', label);
-      const go = () => seek(song.offset + bar.index * barDuration);
+      const go = () => seekBar(bar.index);
       button.onclick = event => {
         if (event.target.closest('form')) return;
         clearTimeout(seekClick);
