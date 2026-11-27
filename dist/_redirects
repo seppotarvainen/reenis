@@ -1,0 +1,2 @@
+/:folder/:song /index.html 200
+/:folder/:song/ /index.html 200

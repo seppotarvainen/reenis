@@ -1,0 +1,2142 @@
+import { quickChartSource, dragQuickChord } from './chart-quick.mjs';
+import { ChartEditor } from './chart-edit.mjs';
+import { DriveSession, SessionTakenError, bandSessionFile, SESSION_NAME, projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
+import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
+import { stretchTracks } from './stretch.mjs';
+import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse, chartSections } from './practice.mjs';
+import { readMidi } from './midi.mjs';
+import { scoreMeasures, renderNotation } from './score.mjs';
+import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterBeats, chordBeat, timedBarGroups } from './chart.mjs';
+import { fitLyricTracks } from './lyric-layout.mjs';
+import { Drive, FOLDER, isAudio } from './drive.mjs';
+import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
+  updateTrackSettings, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile, checkSongFile, checkSheetFile } from './song-files.mjs';
+import { googleConfig } from './config.mjs';
+
+const $ = id => document.getElementById(id);
+const player = new Player();
+const drive = new Drive();
+const editor = $('editor-form');
+const trackForm = $('track-form');
+const folderKey = 'reenis.folder.v1';
+const demoKey = 'reenis.demo.v2';
+const scoreTextKey = 'reenis.score-text.v1';
+const countKey = 'reenis.count-in.v1';
+const emptySong = { ...defaults, id: null };
+const cleanSheet = ({ title, bpm, meter, unit, offset, chart }) => ({ title, bpm, meter, unit, offset, chart });
+const iconPaths = {
+  ensemble: '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 4a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/>',
+  pulse: '<path d="M2 12h4l2-5 4 11 4-14 2 8h4"/>',
+  drive: '<path d="M8 3h7l7 12-3.5 6h-14L1 15zM8 3l7 12m7 0H8L4.5 21M8 15l3.5-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  doc: '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
+  play: '<path d="m8 5 12 7-12 7z"/>',
+  pause: '<path d="M8 5h3v14H8zm6 0h3v14h-3z"/>',
+  restart: '<path d="M3 10a8 8 0 1 1 2 8M3 5v5h5"/>',
+  library: '<path d="M4 5h4v14H4zM9 5h4v14H9zM14 6l4-1 4 13-4 1z"/>',
+  expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
+  collapse: '<path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>',
+  percussion: '<path d="m12 2 8 7-8 12L4 9zM4 9h16m-8-7v19"/>',
+  synth: '<path d="M2 12h4l2-5 4 11 4-14 2 8h4"/>',
+  music: '<path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/>',
+  edit: '<path d="m4 16 11-11 4 4L8 20H4zM13 7l4 4"/>',
+  sliders: '<path d="M5 3v8m0 4v6m7-18v3m0 4v11m7-18v11m0 4v3M2 11h6m1-5h6m1 8h6"/>',
+  volume: '<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  folder: '<path d="M3 5h7l2 3h9v11H3z"/>',
+  drums: '<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v9c0 2 4 4 9 4s9-2 9-4V7m-13 4v7m8-7v7"/>',
+  bass: '<path d="m15 4 2 2 3-3 1 1-3 3 2 2-7 6c0 3-2 6-5 6a5 5 0 0 1-5-5c0-3 3-5 6-5z"/><circle cx="8" cy="16" r="1"/>',
+  piano: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M7 4v8h4V4m2 0v8h4V4"/>',
+  guitar: '<path d="m19 3 2 2-7 8c1 3-1 5-2 6-2 2-5 3-8 0s-2-6 0-8c2-2 4-2 6-1z"/><circle cx="8" cy="15" r="2"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/>'
+};
+
+function readLocal(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function writeLocal(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* usable for this session */ }
+}
+
+const cachedDemo = readLocal(demoKey);
+try { if (cachedDemo) Object.assign(demo, cleanSheet(readSheet(cachedDemo))); } catch { /* use original demo */ }
+const config = googleConfig;
+try { localStorage.removeItem('reenis.google.v1'); } catch { /* Storage can be unavailable. */ }
+let root = null;
+let library = [];
+let song = emptySong;
+let songStorage = null;
+let editingChart = false;
+let savingChart = false;
+let quickForm = null;
+let savingQuick = false;
+let seekClick;
+const visualEditor = new ChartEditor($('chart-edit-sheet'), $('chord-dialog'));
+let editMode = 'edit';
+let importDraft = null;
+let waitingRestore = null;
+let chart;
+let measures = [];
+let barDuration = 0;
+let activeMeasure = null;
+let scoreTrack = null;
+let scoreJob = null;
+let scoreData = null;
+let scoreBars = [];
+let scoreColumns = 0;
+let activeScoreBar = null;
+const parsedMidi = new WeakMap();
+let waveform = new Float32Array();
+let frame = 0;
+let noticeTimer;
+let loadJob;
+let busy = false;
+let starting = false;
+let room = null;
+let roomBusy = false;
+let roomError = '';
+let roomOffline = false;
+let roomStarted = 0;
+let inviteId = null;
+let returnToRoom = false;
+let loopStart = null;
+let loopEnd = null;
+let selectedSection = null;
+let sectionButtons = [];
+let tempoJob = null;
+let resumeAfterTempo = false;
+let trackBeingEdited = null;
+let trackDraft = null;
+let trackSaving = false;
+const canvasStyle = getComputedStyle(document.documentElement);
+const color = name => canvasStyle.getPropertyValue('--' + name).trim();
+const waveColors = Object.fromEntries([
+  'wave-line', 'wave-unplayed', 'wave-played', 'wave-progress',
+  'loop-zone', 'mint', 'pink', 'orange'
+].map(name => [name, color(name)]));
+
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = iconPaths[name] ?? iconPaths.music;
+  return svg;
+}
+
+function el(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function notify(message, url, text = 'Avaa') {
+  const notice = $('notice');
+  notice.replaceChildren(document.createTextNode(message));
+  if (url) {
+    const link = el('a', '', text);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    notice.append(link);
+  }
+  notice.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, url ? 40000 : 9000);
+}
+
+function fmt(time) {
+  const seconds = Math.floor(time);
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function friendlyError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function guestView() {
+  if (room?.role !== 'guest') return null;
+  const signal = room.signal;
+  if (!signal || signal.song.id !== song.id || roomOffline) {
+    return { time: 0, duration: player.duration, playing: false, waiting: 0, count: null, loop: null };
+  }
+  return { ...projectRoom(signal, room.clock.now()), duration: signal.song.duration };
+}
+
+function renderRoom() {
+  const active = Boolean(room?.id && room.signal);
+  const guest = room?.role === 'guest';
+  document.body.classList.toggle('session-guest', guest);
+  $('ensemble-active').hidden = !active;
+  $('ensemble-role').textContent = guest ? 'Yhteissoitto' : 'Ohjaaja';
+  $('ensemble-setup').hidden = active;
+  $('ensemble-controls').hidden = !active;
+  $('ensemble-drive').hidden = drive.connected;
+  $('ensemble-create').disabled = roomBusy || !drive.connected || !root || !player.duration ||
+    Boolean(loadJob || tempoJob) || root?.capabilities?.canAddChildren === false;
+  $('ensemble-join').disabled = roomBusy || !drive.connected;
+  $('ensemble-pick').disabled = roomBusy || !drive.connected || !config.apiKey || !config.projectNumber;
+  $('ensemble-error').textContent = roomError;
+  $('ensemble-song').hidden = !(guest && room.signal && song.id !== room.signal.song.id);
+  $('ensemble-end').disabled = roomBusy;
+  $('ensemble-end').textContent = guest ? 'Poistu sessiosta' : 'Lopeta sessio';
+  if (active) {
+    const link = roomLink(room.id);
+    if ($('ensemble-link').value !== link) $('ensemble-link').value = link;
+    const title = room.signal.song.title;
+    $('ensemble-status').textContent = guest
+      ? (song.id === room.signal.song.id ? 'Mukana sessiossa · ' + title + '. Ääni kuuluu ohjaajan laitteelta.'
+        : 'Avaa session biisi ”' + title + '”.')
+      : 'Ohjaat sessiota · ' + title + '. Jaa kutsulinkki bändille. Toisto ajastetaan noin 6,5 sekunnin päähän.';
+  } else {
+    $('ensemble-status').textContent = drive.connected
+      ? 'Aloita sessio nykyiselle biisille jaetussa Drive-kansiossa tai liity kutsulinkillä.'
+      : 'Yhdistä Google Drive, jotta voit aloittaa session tai liittyä kutsulinkillä.';
+  }
+  $('library-button').disabled = savingQuick || room?.role === 'lead';
+  $('drive-button').disabled = savingQuick || Boolean(room);
+  $('ensemble-button').disabled = savingQuick;
+  $('edit').disabled = !canEditSong() || !canEditChart();
+  $('chart-import').disabled = $('edit').disabled;
+  $('timing').disabled = !canEditSong() || (song.id !== 'demo' && !canUseFile(songStorage?.configFile));
+  updateQuickAvailability();
+}
+
+function showEnsemble() {
+  if (inviteId && !room) $('ensemble-invite').value = roomLink(inviteId);
+  renderRoom();
+  if (!$('ensemble-dialog').open) $('ensemble-dialog').showModal();
+}
+
+function receiveRoom(signal) {
+  const recovered = roomOffline;
+  roomOffline = false;
+  if (roomError && !roomBusy) {
+    roomError = '';
+    renderRoom();
+  }
+  if (room?.role !== 'guest') return;
+  if (signal.command.mode === 'ended') {
+    leaveRoom();
+    notify('Ohjaaja lopetti yhteissoiton.');
+    return;
+  }
+  if (signal.song.id !== song.id || loadJob) {
+    renderRoom();
+    return;
+  }
+  if (signal.command.mode === 'play' && roomStarted !== signal.command.startAt) {
+    roomStarted = signal.command.startAt;
+    setPerformance(true);
+  }
+  cancelAnimationFrame(frame);
+  tick();
+  if (recovered) renderRoom();
+}
+
+function roomConnectionError(error) {
+  if (!room) return;
+  if (error instanceof SessionTakenError && room.role === 'lead') {
+    leaveRoom();
+    notify(friendlyError(error));
+    return;
+  }
+  roomError = friendlyError(error);
+  if (room.role === 'guest' && performance.now() - (room.lastUpdate ?? 0) > 15000) {
+    if (!roomOffline) notify('Yhteissoiton yhteys Driveen katkesi.');
+    roomOffline = true;
+    updateTime(true);
+  }
+  renderRoom();
+}
+
+function newRoom() {
+  return new DriveSession(drive, receiveRoom, roomConnectionError);
+}
+
+async function createRoom() {
+  if (roomBusy || room || !root || !drive.connected || !player.duration) return;
+  pauseLocal();
+  roomBusy = true;
+  roomError = '';
+  renderRoom();
+  const next = newRoom();
+  try {
+    await next.create(root, { id: song.id, title: song.title, duration: player.duration }, player.now());
+    room = next;
+    notify('Yhteissoittosessio luotiin. Kopioi kutsulinkki bändille.');
+  } catch (error) {
+    next.close();
+    roomError = friendlyError(error);
+  } finally {
+    roomBusy = false;
+    renderRoom();
+    renderTracks();
+    renderPracticeControls();
+  }
+}
+
+async function joinRoom(id) {
+  if (!id || roomBusy || room) return;
+  if (!drive.connected) {
+    inviteId = id;
+    openDriveForRoom();
+    return;
+  }
+  pauseLocal();
+  roomBusy = true;
+  roomError = '';
+  const next = newRoom();
+  // The first read completes before we switch to the follower transport.
+  const onSignal = next.onSignal;
+  next.onSignal = () => {};
+  renderRoom();
+  try {
+    await next.join(id);
+    if (next.signal.command.mode === 'ended') throw new Error('Ohjaaja on lopettanut tämän session.');
+    room = next;
+    next.onSignal = onSignal;
+    inviteId = null;
+    renderSong();
+    receiveRoom(next.signal);
+  } catch (error) {
+    next.close();
+    roomError = friendlyError(error) + ' Kokeile valita sessiotiedosto Drivesta ja tarkista kansion jako.';
+  } finally {
+    roomBusy = false;
+    renderRoom();
+    renderPracticeControls();
+  }
+}
+
+function leaveRoom() {
+  const current = room;
+  if (!current) return;
+  current.close();
+  room = null;
+  roomBusy = false;
+  roomError = '';
+  roomOffline = false;
+  roomStarted = 0;
+  if (new URLSearchParams(location.hash.slice(1)).has('yhteissoitto')) {
+    const url = new URL(location.href);
+    url.hash = '';
+    history.replaceState(null, '', url);
+  }
+  pauseLocal();
+  renderSong();
+  renderRoom();
+}
+
+async function closeRoom() {
+  if (!room || roomBusy) return;
+  if (room.role === 'lead') {
+    roomBusy = true;
+    renderRoom();
+    pauseLocal();
+    try { await room.publish({ mode: 'ended', position: player.now() }); }
+    catch { notify('Sessio suljettiin tältä laitteelta. Muut laitteet huomaavat yhteyden katkenneen.'); }
+  }
+  leaveRoom();
+  $('ensemble-dialog').close();
+}
+
+function openDriveForRoom() {
+  returnToRoom = true;
+  if ($('ensemble-dialog').open) $('ensemble-dialog').close();
+  showDrive();
+}
+
+const validDriveId = id => /^[A-Za-z0-9_-]+$/.test(id ?? '');
+
+function songSlug(name) {
+  return songTitle(name).normalize('NFKD').replace(/\p{Mark}/gu, '').toLocaleLowerCase('fi')
+    .replace(/[^\p{Letter}\p{Number}]+/gu, '-').replace(/^-|-$/g, '') || 'biisi';
+}
+
+function songPath(url) {
+  if (url.protocol === 'file:') return null;
+  const match = /^(.*\/)([A-Za-z0-9_-]+)\/([^/.]+)\/?$/.exec(url.pathname);
+  if (!match) return null;
+  try { return { base: match[1], folderId: match[2], slug: decodeURIComponent(match[3]) }; }
+  catch { return null; }
+}
+
+function songRouteFromUrl() {
+  const url = new URL(location.href);
+  const path = songPath(url);
+  const query = url.searchParams.get('biisi');
+  const id = validDriveId(query) ? query : null;
+  return path || id ? { ...path, id } : null;
+}
+
+function updateSongUrl(folder) {
+  const url = new URL(location.href);
+  const path = songPath(url);
+  const parentId = folder?.parents?.includes(root?.id) ? root.id : folder?.parents?.[0] ?? root?.id;
+  url.searchParams.delete('biisi');
+  if (folder && validDriveId(parentId) && url.protocol !== 'file:') {
+    const slug = songSlug(folder.name);
+    const base = path?.base ?? new URL('.', url).pathname;
+    url.pathname = base + parentId + '/' + encodeURIComponent(slug);
+    const ambiguous = library.some(entry => entry.id !== folder.id &&
+      (entry.folder.parents?.includes(parentId) ?? root?.id === parentId) && songSlug(entry.folder.name) === slug);
+    if (ambiguous) url.searchParams.set('biisi', folder.id);
+  } else {
+    if (path) url.pathname = path.base;
+    if (folder) url.searchParams.set('biisi', folder.id);
+  }
+  if (url.href !== location.href) history.replaceState(null, '', url);
+}
+
+async function pickRoom() {
+  if (roomBusy || !drive.connected) return;
+  $('ensemble-dialog').close();
+  try {
+    const [file] = await drive.pick(config, { parent: root?.id, sharedDrive: Boolean(root?.driveId),
+      mimeTypes: 'application/json', title: 'Valitse reeniksen yhteissoittotiedosto' });
+    showEnsemble();
+    if (file && nameKey(file.name) === SESSION_NAME) {
+      await joinRoom(file.id);
+    } else if (file) {
+      roomError = 'Valitse _reenis/sessiot/sessio.json.';
+      renderRoom();
+    }
+  } catch (error) {
+    roomError = friendlyError(error);
+    showEnsemble();
+  }
+}
+
+async function openRoomSong() {
+  if (room?.role !== 'guest') return;
+  const { id } = room.signal.song;
+  $('ensemble-dialog').close();
+  if (id === 'demo') {
+    roomError = 'Avaa yhteissoittoa varten biisi Drivesta.';
+    showEnsemble();
+    return;
+  }
+  try { await openSong(library.find(item => item.id === id)?.folder ?? await drive.get(id)); }
+  catch (error) {
+    roomError = friendlyError(error) + ' Voit avata biisin myös Biisikirjastosta.';
+    showEnsemble();
+  }
+}
+
+function pauseLocal() {
+  player.pause();
+  cancelAnimationFrame(frame);
+  updateTime();
+}
+
+async function publishRoomPause() {
+  const current = room;
+  if (current?.role !== 'lead') return;
+  try { await current.publish({ mode: 'pause', position: player.now(), loop: player.loop }); }
+  catch (error) { roomConnectionError(error); }
+}
+
+async function scheduleRoomPlay(withCount) {
+  const current = room;
+  roomBusy = true;
+  roomError = '';
+  renderRoom();
+  renderPracticeControls();
+  try {
+    const ctx = player.context();
+    await ctx.resume();
+    const loop = player.loop;
+    const position = loop && (player.position < loop.start || player.position >= loop.end)
+      ? loop.start : player.position >= player.duration ? 0 : player.position;
+    const command = { mode: 'play', startAt: current.clock.now() + leadTime, position,
+      rate: player.rate, loop, count: player.countIn, initial: withCount, between: player.countBetween };
+    try {
+      await current.publish(command);
+      const secondsToStart = (command.startAt - current.clock.now()) / 1000;
+      if (secondsToStart <= .15) throw new Error('Aloitussignaali viipyi Drivessa. Käynnistä toisto uudelleen.');
+      player.seek(position);
+      await player.start(withCount, ctx.currentTime + secondsToStart);
+    } catch (error) {
+      pauseLocal();
+      await publishRoomPause();
+      throw error;
+    }
+  } finally {
+    roomBusy = false;
+    renderRoom();
+    renderPracticeControls();
+  }
+}
+
+function draw() {
+  const canvas = $('wave');
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const ratio = Math.min(2, devicePixelRatio || 1);
+  const w = Math.round(width * ratio);
+  const h = Math.round(height * ratio);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const g = canvas.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  const guest = guestView();
+  const duration = guest?.duration ?? player.duration;
+  const loop = guest ? guest.loop : player.loop;
+  const xHead = duration ? w * (guest?.time ?? player.now()) / duration : 0;
+  g.fillStyle = waveColors['wave-progress'];
+  g.fillRect(0, 0, xHead, h);
+  const scale = duration ? w / duration : 0;
+  if (loop && scale) {
+    const { start, end } = loop;
+    g.fillStyle = waveColors['loop-zone'];
+    g.fillRect(start * scale, 0, (end - start) * scale, h);
+  }
+  g.fillStyle = waveColors['wave-line'];
+  g.fillRect(0, h / 2, w, 1 * ratio);
+  if (waveform.length) {
+    const columns = Math.min(waveform.length, Math.floor(width / 3));
+    for (let i = 0; i < columns; i++) {
+      const x = i * w / columns;
+      const height = Math.max(2 * ratio, waveform[Math.floor(i * waveform.length / columns)] * h * .81);
+      g.fillStyle = x < xHead ? waveColors['wave-played'] : waveColors['wave-unplayed'];
+      g.fillRect(x + 1 * ratio, (h - height) / 2, Math.max(1, w / columns - 1.4 * ratio), height);
+    }
+  }
+  if (duration) {
+    const start = guest ? loop?.start ?? null : loopStart;
+    const end = guest ? loop?.end ?? null : loopEnd;
+    for (const [point, tint] of [[start, 'mint'], [end, 'pink']]) {
+      if (point === null) continue;
+      g.fillStyle = waveColors[tint];
+      g.fillRect(Math.min(w - ratio, point * scale), 0, ratio, h);
+    }
+    g.fillStyle = waveColors.orange;
+    g.fillRect(Math.min(w - 2 * ratio, xHead), 0, 2 * ratio, h);
+  }
+}
+
+function updateTime(force = false) {
+  const guest = guestView();
+  const time = guest?.time ?? player.now();
+  if (player.playing && time >= player.duration) {
+    player.pause();
+    void publishRoomPause();
+    renderPracticeControls();
+  }
+  const waiting = guest?.waiting ?? (room?.role === 'lead' && player.playing && room.signal?.command.mode === 'play'
+    ? Math.max(0, room.signal.command.startAt - room.clock.now()) : 0);
+  $('time').textContent = fmt(time);
+  $('seek').value = time;
+  $('seek').setAttribute('aria-valuetext', fmt(time));
+  const { index, progress } = chartPosition(time, song.offset, barDuration);
+  const measure = measures[index] ?? null;
+  if (measure !== activeMeasure || force) {
+    activeMeasure?.classList.remove('active');
+    activeMeasure?.removeAttribute('aria-current');
+    activeMeasure = measure;
+    if (activeMeasure) {
+      activeMeasure.classList.add('active');
+      activeMeasure.setAttribute('aria-current', 'true');
+      if (!$('sheet').hidden && !quickForm && $('follow').checked) followElement($('sheet'), activeMeasure);
+    }
+  }
+  const count = waiting ? null : guest ? guest.count : player.countBeat();
+  const playing = guest?.playing ?? player.playing;
+  const pulse = playing && !count && !waiting ? beatPulse(progress * barDuration, song.bpm).toFixed(3) : '0';
+  if (activeMeasure) {
+    activeMeasure.style.setProperty('--playhead', progress.toFixed(4));
+    activeMeasure.style.setProperty('--beat-pulse', pulse);
+  }
+  const bars = $('sheet').hidden ? scoreBars.length : chart.count;
+  const status = waiting ? 'Yhteissoitto alkaa ' + Math.ceil(waiting / 1000) + ' s' :
+    count ? 'Sisäänlasku ' + count.current + ' / ' + count.total :
+    bars ? (index < 0 ? '—' : Math.min(index + 1, bars)) + ' / ' + bars + ' tahtia' : '';
+  if ($('bar-status').textContent !== status) $('bar-status').textContent = status;
+  if (!$('score-panel').hidden) updateScoreCursor(index, progress, pulse, force);
+  const label = player.playing ? 'Tauko' : 'Toista';
+  if ($('play').getAttribute('aria-label') !== label || !$('play').firstChild) {
+    $('play').replaceChildren(icon(player.playing ? 'pause' : 'play'));
+    $('play').setAttribute('aria-label', label);
+  }
+  draw();
+}
+
+function followElement(viewport, item) {
+  const bounds = item.getBoundingClientRect();
+  const top = bounds.top - viewport.getBoundingClientRect().top + viewport.scrollTop;
+  if (top < viewport.scrollTop + 6 || top + bounds.height > viewport.scrollTop + viewport.clientHeight - 32) {
+    viewport.scrollTop = Math.max(0, top - 32);
+  }
+}
+
+function updateScoreCursor(index, progress, pulse, force) {
+  const bar = scoreBars[index] ?? null;
+  if (activeScoreBar !== bar) {
+    activeScoreBar?.group.classList.remove('active');
+    activeScoreBar?.caption?.classList.remove('active');
+    activeScoreBar?.cursor.setAttribute('visibility', 'hidden');
+    activeScoreBar?.group.removeAttribute('aria-current');
+    activeScoreBar = bar;
+    bar?.group.classList.add('active');
+    bar?.caption?.classList.add('active');
+    bar?.group.setAttribute('aria-current', 'true');
+    bar?.cursor.removeAttribute('visibility');
+    force = true;
+  }
+  if (!bar) return;
+  const x = bar.left + progress * bar.travel;
+  bar.cursor.setAttribute('x1', x.toFixed(2));
+  bar.cursor.setAttribute('x2', x.toFixed(2));
+  bar.cursor.style.setProperty('--beat-pulse', pulse);
+  if (force && $('follow').checked) followElement($('score-viewport'), bar.system);
+}
+
+function setScoreStatus(message = '') {
+  $('score-status').hidden = !message;
+  $('score-status').textContent = message;
+}
+
+function redrawScore() {
+  const width = $('score').clientWidth;
+  if (!scoreData || !width || $('score-panel').hidden) return;
+  const columns = width >= 865 ? 4 : width >= 600 ? 3 : width >= 390 ? 2 : 1;
+  if (scoreColumns === columns) return;
+  scoreColumns = columns;
+  const lyrics = $('score-text').checked ? chart.rows.flatMap(row => row.bars ?? []) : [];
+  scoreBars = renderNotation($('score'), scoreData, song.meter, columns,
+    index => seek(song.offset + index * barDuration), lyrics);
+  activeScoreBar = null;
+  updateTime(true);
+}
+
+function refreshScoreTracks() {
+  const attached = player.tracks.filter(track => track.midiFile || track.midiId);
+  if (!attached.includes(scoreTrack)) scoreTrack = attached[0] ?? null;
+  const select = $('score-track');
+  select.replaceChildren();
+  if (!attached.length) select.append(el('option', '', 'Ei MIDI-raitoja'));
+  for (const track of attached) {
+    const option = el('option', '', track.name);
+    option.value = player.tracks.indexOf(track);
+    select.append(option);
+  }
+  select.disabled = !attached.length;
+  if (scoreTrack) select.value = player.tracks.indexOf(scoreTrack);
+}
+
+async function loadScore() {
+  scoreJob?.abort();
+  scoreData = null;
+  scoreBars = [];
+  scoreColumns = 0;
+  activeScoreBar = null;
+  $('score').replaceChildren();
+  $('score-viewport').scrollTop = 0;
+  if (!scoreTrack) {
+    setScoreStatus(song.id ? 'Liitä raitaan MIDI-tiedosto mikserin kautta.' : 'Valitse ensin biisi.');
+    updateTime(true);
+    return;
+  }
+  const track = scoreTrack;
+  const source = track.midiFile ?? track.midiId;
+  const job = new AbortController();
+  scoreJob = job;
+  setScoreStatus('Luetaan MIDI-raitaa…');
+  updateTime(true);
+  try {
+    const cached = parsedMidi.get(track);
+    let notes = cached?.source === source ? cached.notes : null;
+    if (!notes) {
+      const media = track.midiFile ?? await drive.media({ id: source }, job.signal);
+      notes = readMidi(await media.arrayBuffer());
+      parsedMidi.set(track, { source, notes });
+    }
+    if (job.signal.aborted) return;
+    if (!notes.length) {
+      setScoreStatus('MIDI-raidassa ei ole nuotteja.');
+      return;
+    }
+    scoreData = scoreMeasures(notes, song, player.duration);
+    setScoreStatus();
+    redrawScore();
+  } catch (error) {
+    if (!job.signal.aborted) setScoreStatus('Nuotteja ei saatu näkyviin. ' + friendlyError(error));
+  }
+}
+
+function setSongView(notation) {
+  if (notation) closeQuickEdit();
+  $('sheet').hidden = notation;
+  $('score-panel').hidden = !notation;
+  $('chart-title').textContent = notation ? 'Nuotit' : 'Sanat ja soinnut';
+  $('edit').hidden = notation;
+  $('timing').hidden = notation;
+  $('export').hidden = notation;
+  $('lyrics-view').setAttribute('aria-pressed', !notation);
+  $('score-view').setAttribute('aria-pressed', notation);
+  if (notation) {
+    refreshScoreTracks();
+    void loadScore();
+  } else {
+    scoreJob?.abort();
+    fitLyricTracks($('sheet'));
+    updateTime(true);
+  }
+}
+
+function tick() {
+  updateTime();
+  if (player.playing || guestView()?.playing) frame = requestAnimationFrame(tick);
+}
+
+async function togglePlay(withCount = true) {
+  if (editingChart || !player.duration || starting || loadJob || tempoJob || roomBusy || room?.role === 'guest') return;
+  if (player.playing) {
+    pauseLocal();
+    void publishRoomPause();
+    renderPracticeControls();
+    return;
+  }
+  const original = song;
+  starting = true;
+  try {
+    configureCountIn();
+    if (room?.role === 'lead') await scheduleRoomPlay(withCount);
+    else await player.start(withCount);
+    if (song !== original) player.pause();
+    cancelAnimationFrame(frame);
+    tick();
+  } catch (error) { notify('Toisto ei käynnistynyt. ' + friendlyError(error)); }
+  finally { starting = false; }
+}
+
+function seek(time) {
+  if (editingChart) return;
+  if (room?.role === 'guest' || room?.role === 'lead' && (player.playing || roomBusy)) return;
+  if (player.playing && player.loop && (time < player.loop.start || time >= player.loop.end)) {
+    player.seek(player.loop.start);
+  } else {
+    player.seek(time);
+  }
+  updateTime();
+}
+
+function setPerformance(active) {
+  if (active) closeQuickEdit();
+  if (active === document.body.classList.contains('performance')) return;
+  document.body.classList.toggle('performance', active);
+  fitLyricTracks($('sheet'));
+  fitLyricTracks($('score'));
+  renderTracks();
+  updateQuickAvailability();
+  $('performance').setAttribute('aria-pressed', active);
+  $('performance').firstElementChild.replaceChildren(icon(active ? 'collapse' : 'expand'));
+  $('performance-label').textContent = active ? 'Poistu soittotilasta' : 'Soittotila';
+  updateTime(true);
+}
+
+function formatPoint(point) {
+  if (point === null) return '—';
+  const centiseconds = Math.round(point * 100);
+  return fmt(centiseconds / 100) + ',' + String(centiseconds % 100).padStart(2, '0');
+}
+
+function renderPracticeControls() {
+  const guest = room?.role === 'guest';
+  const ready = Boolean(player.duration && !loadJob && !roomBusy && !guest && !(room?.role === 'lead' && player.playing));
+  $('play').disabled = !player.duration || Boolean(loadJob || tempoJob || roomBusy || guest);
+  $('seek').disabled = !ready;
+  $('restart').disabled = !ready;
+  $('loop-start').disabled = !ready;
+  $('loop-end').disabled = !ready;
+  $('loop-clear').disabled = !ready || (loopStart === null && loopEnd === null);
+  $('loop-start').classList.toggle('marked', loopStart !== null);
+  $('loop-end').classList.toggle('marked', loopEnd !== null);
+  $('start-value').textContent = loopStart === null && loopEnd !== null ? 'Alku' : formatPoint(loopStart);
+  $('end-value').textContent = loopEnd === null && loopStart !== null ? 'Loppu' : formatPoint(loopEnd);
+  $('count-in').disabled = !ready;
+  $('count-between-label').hidden = !player.loop;
+  $('count-between').disabled = !ready || !$('count-in').checked || !player.loop;
+  for (const { button, section } of sectionButtons) {
+    button.disabled = !ready || sectionLoop(section) === null;
+    const pressed = section.row === selectedSection;
+    button.setAttribute('aria-pressed', pressed);
+    button.title = pressed ? 'Poista osion silmukka' : 'Toista osio silmukassa';
+  }
+  $('speed').disabled = !ready;
+  $('speed-note').classList.toggle('processing', Boolean(tempoJob));
+  $('speed-note').textContent = tempoJob ? 'Käsitellään ääntä…' :
+    (song.bpm * player.rate).toLocaleString('fi', { maximumFractionDigits: 1 }) + ' BPM';
+}
+
+function configureCountIn() {
+  const interval = 60 / song.bpm;
+  const duration = barLength(song);
+  const settings = $('count-in').checked
+    ? { interval, duration, beats: Math.ceil(duration / interval - 1e-9) } : null;
+  player.configureCountIn(settings, $('count-between').checked);
+}
+
+function countPreferenceChanged() {
+  writeLocal(countKey, { start: $('count-in').checked, between: $('count-between').checked });
+  configureCountIn();
+  renderPracticeControls();
+  updateTime();
+}
+
+function setPracticeLoop(start, end, range, section = null, position) {
+  loopStart = start;
+  loopEnd = end;
+  selectedSection = section;
+  player.setLoop(range, position);
+  renderPracticeControls();
+  updateTime(true);
+}
+
+function sectionLoop(section) {
+  const start = song.offset + section.start * barDuration;
+  const end = Math.min(player.duration, song.offset + section.end * barDuration);
+  return loopRange(start, end, player.duration);
+}
+
+function sectionButton(section) {
+  const button = el('button', 'section-loop', section.heading);
+  button.type = 'button';
+  button.onclick = () => {
+    if (selectedSection === section.row) {
+      setPracticeLoop(null, null, null);
+      return;
+    }
+    const range = sectionLoop(section);
+    if (range) setPracticeLoop(range.start, range.end, range, section.row, range.start);
+  };
+  sectionButtons.push({ section, button });
+  return button;
+}
+
+function setLoopPoint(key) {
+  const time = player.now();
+  const start = key === 'start' ? time : loopStart;
+  const end = key === 'end' ? time : loopEnd;
+  const range = loopRange(start, end, player.duration);
+  if (!range) {
+    notify('Silmukan alun ja lopun välillä pitää olla vähintään 0,1 sekuntia.');
+    return;
+  }
+  setPracticeLoop(start, end, range);
+}
+
+function resetTrackPlayback(tracks) {
+  tempoJob?.abort();
+  tempoJob = null;
+  resumeAfterTempo = false;
+  loopStart = null;
+  loopEnd = null;
+  selectedSection = null;
+  $('speed').value = '1';
+  player.use(tracks);
+}
+
+async function changeTempo(rate) {
+  if (!player.duration || loadJob) return;
+  resumeAfterTempo ||= player.playing;
+  player.pause();
+  cancelAnimationFrame(frame);
+  tempoJob?.abort();
+  const job = new AbortController();
+  tempoJob = job;
+  $('play').disabled = true;
+  renderPracticeControls();
+  updateTime();
+  try {
+    const buffers = await stretchTracks(player.context(), player.tracks, rate, job.signal);
+    if (job.signal.aborted) return;
+    player.setRate(rate, buffers);
+  } catch (error) {
+    if (job.signal.aborted) return;
+    $('speed').value = [...$('speed').options].find(option => Number(option.value) === player.rate).value;
+    notify('Toistotempoa ei voitu vaihtaa.');
+  } finally {
+    if (tempoJob === job) {
+      const resume = resumeAfterTempo;
+      tempoJob = null;
+      resumeAfterTempo = false;
+      $('play').disabled = Boolean(loadJob);
+      renderPracticeControls();
+      if (resume) void togglePlay(false);
+    }
+  }
+}
+
+function renderSheet(resetScroll = true) {
+  closeQuickEdit();
+  chart = parseChart(song.chart);
+  barDuration = barLength(song);
+  measures = [];
+  activeMeasure = null;
+  const columns = chartColumns(chart.rows);
+  const beats = meterBeats(song.meter);
+  const sections = new Map(chartSections(chart.rows).map(section => [section.row, section]));
+  if (selectedSection !== null) {
+    const section = sections.get(selectedSection);
+    const range = section ? sectionLoop(section) : null;
+    if (range?.start !== loopStart || range?.end !== loopEnd) {
+      loopStart = range?.start ?? null;
+      loopEnd = range?.end ?? null;
+      if (!range) selectedSection = null;
+      player.setLoop(range);
+    }
+  }
+  sectionButtons = [];
+  $('score-sections').replaceChildren(...[...sections.values()].map(sectionButton));
+  const sheet = $('sheet');
+  const scroll = resetScroll ? 0 : sheet.scrollTop;
+  sheet.replaceChildren();
+  sheet.style.setProperty('--chart-columns', columns);
+  sheet.style.setProperty('--mobile-chart-columns', Math.min(2, columns));
+  if (!chart.count) {
+    const message = song.id ? 'Lisää sanat ja soinnut Muokkaa-painikkeella.'
+      : drive.connected ? 'Avaa biisi Biisikirjastosta.' : 'Yhdistä Drive avataksesi biisin.';
+    sheet.append(el('p', 'empty', message));
+  }
+  for (const [index, row] of chart.rows.entries()) {
+    if ('heading' in row) {
+      const section = sections.get(index);
+      const heading = el('h3', 'chart-section', section ? undefined : row.heading);
+      if (section) heading.append(sectionButton(section));
+      sheet.append(heading);
+      continue;
+    }
+    const line = el('div', 'chart-line');
+    for (const bar of row.bars) {
+      const button = el('div', 'measure');
+      button.tabIndex = 0;
+      button.dataset.measure = bar.index;
+      button.dataset.beats = beats;
+      measures.push(button);
+      const label = 'Tahti ' + (bar.index + 1);
+      button.setAttribute('role', 'group');
+      button.setAttribute('aria-label', label);
+      const go = () => seek(song.offset + bar.index * barDuration);
+      button.onclick = event => {
+        if (event.target.closest('form')) return;
+        clearTimeout(seekClick);
+        if (canQuickEdit() && event.target.closest('.lyric, .chord[data-chord]')) {
+          if (event.detail === 1) seekClick = setTimeout(() => { if (button.isConnected) go(); }, 430);
+          return;
+        }
+        go();
+      };
+      button.onkeydown = event => {
+        if (event.target !== button) return;
+        if (event.key === 'F2' && canQuickEdit()) {
+          event.preventDefault();
+          openQuickEdit(button, { type: 'lyrics', bar: bar.index }, barLyrics(bar));
+        } else if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          go();
+        }
+      };
+      const text = barLyrics(bar);
+      const editLyrics = () => openQuickEdit(button, { type: 'lyrics', bar: bar.index }, text);
+      let chordIndex = 0;
+      const renderChord = (word, index) => {
+        const chord = el('span', 'chord', word.chord);
+        if (!word.chord) return chord;
+        const edit = { type: 'chord', bar: bar.index, chord: index ?? chordIndex++ };
+        chord.dataset.chord = '';
+        chord.ondblclick = () => openQuickEdit(button, edit, word.chord);
+        chord.onkeydown = event => {
+          if (!['F2', 'Enter', ' '].includes(event.key) || !canQuickEdit()) return;
+          event.preventDefault();
+          openQuickEdit(button, edit, word.chord);
+        };
+        chord.onpointerdown = event => dragQuickChord(event, chord, button, canQuickEdit,
+          target => { void saveQuickEdit({ ...edit, ...target, type: 'move' }); });
+        return chord;
+      };
+      const instrumental = !text.trim();
+      const beatChords = instrumental || bar.lyricTiming || bar.words.some(word => word.beat !== undefined);
+      if (beatChords) {
+        const symbols = bar.words.filter(word => word.chord);
+        if (symbols.length) {
+          const track = el('span', 'measure-beat-chords');
+          const slots = beats * 4;
+          track.style.setProperty('--beat-slots', slots);
+          const positions = symbols.map((word, index) => {
+            const beat = word.beat ?? chordBeat(word, index, symbols.length, beats);
+            const column = Math.min(slots, 1 + (beat - 1) * 4);
+            return { word, index, column };
+          }).sort((a, b) => a.column - b.column);
+          const laneEnds = [];
+          for (const { word, index, column } of positions) {
+            const chord = renderChord(word, index);
+            const available = laneEnds.findIndex(end => end <= column);
+            const lane = available < 0 ? laneEnds.length : available;
+            laneEnds[lane] = column + Math.ceil((word.chord.length + 1) / 1.5);
+            chord.style.gridColumn = column + ' / -1';
+            chord.style.gridRow = lane + 1;
+            chord.title = word.chord;
+            track.append(chord);
+          }
+          button.append(track);
+        }
+        button.ondblclick = event => {
+          if (!event.target.closest('.chord[data-chord]')) editLyrics();
+        };
+      }
+      if (bar.lyricTiming?.length) {
+        const track = el('div', 'measure-lyric-beats');
+        track.dataset.lyricSteps = beats * 4;
+        for (const group of timedBarGroups(bar, beats)) {
+          if (!group.text.trim()) continue;
+          const cell = el('div', 'measure-lyric-beat');
+          cell.dataset.lyricStep = group.step;
+          cell.append(el('span', 'lyric', group.text.trimEnd()));
+          track.append(cell);
+        }
+        button.append(track);
+        line.append(button);
+        continue;
+      }
+      if (instrumental && bar.words.some(word => word.chord)) {
+        line.append(button);
+        continue;
+      }
+      let lexicalWord;
+      for (const word of bar.words.length ? bar.words : [{ chord: '', text: '' }]) {
+        if (beatChords && word.chord && !word.text) continue;
+        const chord = beatChords ? null : renderChord(word);
+        const parts = word.text.match(/\s+|\S+/gu) ?? [''];
+        for (const [partIndex, part] of parts.entries()) {
+          const lyric = el('span', 'lyric', part);
+          if (!beatChords) lyric.ondblclick = editLyrics;
+          const pair = el('span', 'chord-word');
+          if (!beatChords) pair.append(partIndex ? el('span', 'chord') : chord);
+          pair.append(lyric);
+          if (/^\s+$/u.test(part)) {
+            lexicalWord = null;
+            button.append(pair);
+          } else {
+            if (!lexicalWord) {
+              lexicalWord = el('span', 'measure-word');
+              button.append(lexicalWord);
+            }
+            lexicalWord.append(pair);
+          }
+        }
+      }
+      line.append(button);
+    }
+    sheet.append(line);
+  }
+  fitLyricTracks(sheet);
+  sheet.scrollTop = scroll;
+  updateQuickAvailability();
+}
+
+function canQuickEdit() {
+  return !editingChart && !savingQuick && !document.body.classList.contains('performance') &&
+    canEditSong() && canEditChart();
+}
+
+function updateQuickAvailability() {
+  const ready = canQuickEdit();
+  $('sheet').classList.toggle('quick-available', ready);
+  for (const chord of $('sheet').querySelectorAll('[data-chord]')) {
+    chord.tabIndex = ready ? 0 : -1;
+    if (ready) {
+      chord.setAttribute('role', 'button');
+      chord.setAttribute('aria-label', 'Muokkaa sointua ' + chord.textContent);
+    } else {
+      chord.removeAttribute('role');
+      chord.removeAttribute('aria-label');
+    }
+  }
+}
+
+function closeQuickEdit() {
+  quickForm?.remove();
+  quickForm = null;
+}
+
+function openQuickEdit(measure, edit, value) {
+  if (!canQuickEdit()) return;
+  clearTimeout(seekClick);
+  closeQuickEdit();
+  const form = el('form', 'quick-form');
+  const input = el('input');
+  input.type = 'text';
+  input.value = value;
+  input.maxLength = edit.type === 'chord' ? 24 : Math.max(value.length, 1000);
+  input.setAttribute('aria-label', edit.type === 'chord' ? 'Muokkaa sointua' : 'Muokkaa tahdin sanoja');
+  const save = el('button', 'button small primary', 'Tallenna');
+  const cancel = el('button', 'icon-button quick-cancel');
+  cancel.type = 'button';
+  cancel.setAttribute('aria-label', 'Peruuta');
+  cancel.append(icon('close'));
+  cancel.onclick = () => { closeQuickEdit(); measure.focus(); };
+  form.append(input, save, cancel);
+  form.onsubmit = event => {
+    event.preventDefault();
+    void saveQuickEdit(edit, input.value);
+  };
+  form.onkeydown = event => {
+    if (event.key === 'Escape' && !savingQuick) {
+      event.preventDefault();
+      closeQuickEdit();
+      measure.focus();
+    }
+  };
+  quickForm = form;
+  measure.append(form);
+  input.focus();
+  input.select();
+}
+
+async function saveQuickEdit(edit, value) {
+  if (!canQuickEdit()) return;
+  clearTimeout(seekClick);
+  const form = quickForm;
+  try {
+    const chart = quickChartSource(song.chart, edit, value, song.meter);
+    if (chart === song.chart && (edit.type === 'move' || !song.folder || songStorage.sheetFile)) {
+      closeQuickEdit();
+      return;
+    }
+    savingQuick = true;
+    if (form) form.inert = true;
+    renderRoom();
+    await saveEdit({ ...cleanSheet(song), chart }, () => {
+      renderSheet(false);
+      if (!$('score-panel').hidden) void loadScore();
+      updateTime(true);
+    });
+  } catch (error) {
+    notify(friendlyError(error));
+    if (form) form.inert = false;
+  } finally {
+    savingQuick = false;
+    renderRoom();
+  }
+}
+
+function setChartEditing(active) {
+  if (active) {
+    if ($('edit').disabled || editingChart || starting || tempoJob) return;
+    closeQuickEdit();
+    pauseLocal();
+    visualEditor.open(song.chart, song.meter);
+  } else {
+    visualEditor.closeBarMenu?.();
+  }
+  editingChart = active;
+  document.body.classList.toggle('chart-editing', active);
+  $('sheet').hidden = active || !$('score-panel').hidden;
+  $('chart-edit-sheet').hidden = !active;
+  $('chart-edit-controls').hidden = !active;
+  $('chart-edit-error').textContent = '';
+  $('chart-edit-status').textContent = '';
+  for (const id of ['library-button', 'drive-button', 'ensemble-button', 'lyrics-view', 'score-view', 'performance']) {
+    $(id).disabled = active;
+  }
+  const transport = document.querySelector('.player');
+  if (transport) transport.inert = active;
+  const mixer = document.querySelector('.mixer-panel');
+  if (mixer) mixer.inert = active;
+  if (active) {
+    visualEditor.render();
+    $('chart-save').focus();
+  } else {
+    renderRoom();
+    updateTime(true);
+    $('edit').focus();
+  }
+}
+
+async function saveVisualChart() {
+  if (!editingChart || savingChart) return;
+  savingChart = true;
+  $('chart-save').disabled = true;
+  $('chart-cancel').disabled = true;
+  $('chart-edit-sheet').inert = true;
+  $('chart-edit-error').textContent = '';
+  try {
+    const text = visualEditor.source;
+    if (text !== song.chart || song.folder && !songStorage.sheetFile) await saveEdit({ ...cleanSheet(song), chart: text });
+    setChartEditing(false);
+  } catch (error) {
+    $('chart-edit-error').textContent = friendlyError(error);
+  } finally {
+    savingChart = false;
+    $('chart-save').disabled = false;
+    $('chart-cancel').disabled = false;
+    $('chart-edit-sheet').inert = false;
+  }
+}
+
+function canUseFile(file) {
+  return file ? file.capabilities?.canEdit !== false && file.isAppAuthorized !== false
+    : song.folder?.capabilities?.canAddChildren !== false;
+}
+
+function canEditChart() {
+  return song.id === 'demo' || canUseFile(songStorage?.sheetFile);
+}
+
+function canEditSong() {
+  return Boolean(song.id) && !loadJob && !room && !savingQuick && (song.id === 'demo' ||
+    canUseFile(songStorage?.configFile) || canEditChart());
+}
+
+function canSaveTrack() {
+  return Boolean(song.id) && !loadJob && !room && (song.id === 'demo' || canUseFile(songStorage?.configFile));
+}
+
+function renderTracks() {
+  const performance = document.body.classList.contains('performance');
+  const tracks = $('tracks');
+  const floating = $('mute-tracks');
+  tracks.replaceChildren();
+  floating.replaceChildren();
+  const editable = canSaveTrack();
+  $('add-track').disabled = !editable || song.folder?.capabilities?.canAddChildren === false;
+  if (!performance && !player.tracks.length) tracks.append(el('p', 'empty', 'Ei ladattuja ääniraitoja.'));
+  player.tracks.forEach((track, i) => {
+    const appearance = trackAppearance(track, i);
+    const mute = el('button', 'track-mute');
+    mute.type = 'button';
+    mute.style.setProperty('--track', appearance.color);
+    mute.setAttribute('aria-label', track.name + ': mykistys');
+    mute.append(icon(appearance.icon));
+    function displayMute() {
+      mute.setAttribute('aria-pressed', Boolean(track.mute));
+      mute.title = track.name + (track.mute ? ' · Palauta ääni' : ' · Mykistä');
+    }
+    mute.onclick = () => {
+      track.mute = !track.mute;
+      displayMute();
+      player.mix();
+    };
+    displayMute();
+    if (performance) {
+      floating.append(mute);
+      return;
+    }
+
+    const row = el('div', 'track');
+    row.style.setProperty('--track', appearance.color);
+    row.title = track.name + (track.midiId || track.midiFile ? ' · MIDI' : '');
+    const name = el('span', 'track-name', track.name);
+    const volume = el('div', 'track-volume');
+    const slider = el('input');
+    slider.type = 'range';
+    slider.min = 0;
+    slider.max = 100;
+    slider.value = Math.round(track.volume * 100);
+    slider.title = slider.value + ' %';
+    slider.setAttribute('aria-label', track.name + ', voimakkuus');
+    slider.oninput = () => {
+      track.volume = Number(slider.value) / 100;
+      slider.title = slider.value + ' %';
+      player.mix();
+    };
+    volume.append(slider);
+    const edit = el('button', 'icon-button track-edit');
+    edit.type = 'button';
+    edit.title = 'Muokkaa raitaa ' + track.name;
+    edit.setAttribute('aria-label', edit.title);
+    edit.disabled = !editable;
+    edit.append(icon('edit'));
+    edit.onclick = () => openTrackEditor(track);
+    row.append(mute, name, volume, edit);
+    tracks.append(row);
+  });
+}
+
+function renderSong() {
+  $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
+  const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
+  $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
+  const duration = guestView()?.duration ?? player.duration;
+  $('duration').textContent = fmt(duration);
+  $('seek').max = duration;
+  $('seek').disabled = !player.duration;
+  $('play').disabled = !player.duration || Boolean(loadJob || tempoJob);
+  $('restart').disabled = !player.duration;
+  $('export').disabled = !song.folder || song.folder.capabilities?.canAddChildren === false;
+  $('edit').disabled = !canEditSong() || !canEditChart();
+  $('timing').disabled = !canEditSong() || (song.id !== 'demo' && !canUseFile(songStorage?.configFile));
+  renderTracks();
+  renderSheet();
+  renderPracticeControls();
+  renderLibrary();
+  renderRoom();
+  if (!$('score-panel').hidden) {
+    refreshScoreTracks();
+    void loadScore();
+  } else updateTime(true);
+  if (room?.role === 'guest' && room.signal) receiveRoom(room.signal);
+}
+
+function renderLibrary() {
+  $('drive-label').textContent = drive.connected ? (root?.name || 'Drive yhdistetty') : 'Yhdistä Drive';
+  $('library-label').textContent = root?.name ?? (drive.connected ? 'Google Drive' : 'Demo');
+  const term = $('search').value.trim().toLocaleLowerCase('fi');
+  const entries = drive.connected ? library : [...library, demo];
+  const matches = entries.filter(entry => entry.title.toLocaleLowerCase('fi').includes(term));
+  $('songs').replaceChildren();
+  for (const entry of matches) {
+    const button = el('button', 'song-item');
+    const logo = el('span');
+    logo.append(icon('music'));
+    button.append(logo, el('span', '', entry.title));
+    if (entry.id === song.id) button.setAttribute('aria-current', 'page');
+    button.onclick = () => {
+      $('library').close();
+      if (entry.id === 'demo') openDemo();
+      else void openSong(entry.folder);
+    };
+    $('songs').append(button);
+  }
+  if (!matches.length) {
+    const message = term ? 'Hakua vastaavia biisejä ei löytynyt.'
+      : root ? 'Kansiossa ei näy biisejä.' : 'Valitse bändin kansio Drive-asetuksissa.';
+    $('songs').append(el('p', 'empty', message));
+  }
+  $('side-foot').replaceChildren();
+  if (root) {
+    const button = el('button', 'button small', 'Avaa biisikansio');
+    button.onclick = () => { $('library').close(); void pickSong(); };
+    $('side-foot').append(button);
+    if (song.folder && config.apiKey && config.projectNumber) {
+      const files = el('button', 'button small', 'Valitse biisin tiedostot');
+      files.onclick = () => { $('library').close(); void pickSongFiles(song.folder); };
+      $('side-foot').append(files);
+    }
+    const link = el('a', '', 'Näytä kansio Drivessa');
+    link.href = 'https://drive.google.com/drive/folders/' + encodeURIComponent(root.id);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    $('side-foot').append(link);
+  }
+}
+
+function showSongSelection(selection, tracks = []) {
+  loadJob?.abort();
+  loadJob = null;
+  cancelAnimationFrame(frame);
+  song = selection;
+  songStorage = null;
+  resetTrackPlayback(tracks);
+  waveform = peaksFor(player.tracks, player.duration);
+  renderSong();
+}
+
+let demoBuffers;
+function openDemo() {
+  if (drive.connected) return;
+  updateSongUrl(null);
+  if (!demoBuffers) {
+    try { demoBuffers = demoTracks(player.context()); }
+    catch { demoBuffers = []; notify('Selain ei tue reenis-soittimen ääntä.'); }
+  }
+  showSongSelection(demo, demoBuffers);
+}
+
+async function refreshLibrary() {
+  const selected = root;
+  if (!selected || !drive.connected) return;
+  const files = await drive.children(selected);
+  if (root !== selected) return;
+  library = files.filter(file => file.mimeType === FOLDER && nameKey(file.name) !== '_reenis' && file.appProperties?.reenisState !== 'importing')
+    .map(folder => ({ id: folder.id, title: songTitle(folder.name), folder }));
+  renderLibrary();
+}
+
+async function selectedRoot(folder) {
+  if (root?.id === folder.id) return refreshLibrary();
+  if (song.folder) updateSongUrl(null);
+  root = folder;
+  importDraft = null;
+  library = [];
+  writeLocal(folderKey, { id: root.id, key: root.resourceKey || drive.keys.get(root.id) });
+  showSongSelection(emptySong);
+  await refreshLibrary();
+}
+
+async function openSong(folder, promptIfMissing = true) {
+  if (!drive.connected) return showDrive();
+  loadJob?.abort();
+  const job = new AbortController();
+  loadJob = job;
+  player.pause();
+  $('play').disabled = true;
+  $('edit').disabled = true;
+  $('chart-import').disabled = true;
+  $('export').disabled = true;
+  $('add-track').disabled = true;
+  renderPracticeControls();
+  const missing = [];
+  try {
+    const files = await drive.children(folder);
+    if (job.signal.aborted) return;
+    const { configFile, sheetFile, lyricsFile } = findSongFiles(files);
+    if (!files.some(isAudio) && promptIfMissing && !drive.canReadAll && config.apiKey && config.projectNumber) {
+      const picked = await drive.pick(config, { parent: folder.id, sharedDrive: Boolean(folder.driveId) });
+      if (job.signal.aborted || !picked.length) return;
+      return await openSong(folder, false);
+    }
+    const [settings, chart] = await Promise.all([
+      configFile ? drive.media(configFile, job.signal, true).then(response => response.json()) : {},
+      lyricsFile ? drive.media(lyricsFile, job.signal, true)
+        .then(response => sheetFile ? response.json().then(readReenisChart) : response.text()) : ''
+    ]);
+    const data = readSongSettings(settings, songTitle(folder.name), chart);
+    const inputs = trackSources(files, data.trackSettings);
+    const buffers = [];
+    for (const { file, metadata } of inputs) {
+      try {
+        const response = await drive.media(file, job.signal);
+        const buffer = await player.context().decodeAudioData(await response.arrayBuffer());
+        buffers.push(newTrack(file.name, buffer, { ...metadata, id: file.id }));
+      } catch (error) {
+        if (job.signal.aborted) return;
+        missing.push(file.name);
+      }
+    }
+    if (job.signal.aborted) return;
+    song = { ...data, id: folder.id, folder };
+    songStorage = { configFile, sheetFile, lyricsFile, settings };
+    updateSongUrl(folder);
+    resetTrackPlayback(buffers);
+    waveform = peaksFor(buffers, player.duration);
+    if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title: songTitle(folder.name), folder });
+    if (missing.length) notify('Raitoja ei voitu avata: ' + missing.join(', '));
+    else if (inputs.some(input => input.midiIssue)) notify('Jokin MIDI-tiedosto puuttuu tai sopivia tiedostoja on useampi. Tarkista nimet tai valitse tiedostot Drivesta.');
+    else if (!inputs.length) notify('Biisikansiossa ei näy ääniraitoja. Rajatuilla oikeuksilla avaa tiedostot Google-valitsimessa.');
+  } catch (error) {
+    if (!job.signal.aborted) notify(friendlyError(error));
+  } finally {
+    if (loadJob === job) {
+      loadJob = null;
+      renderSong();
+    }
+  }
+}
+
+function newTrack(name, buffer, metadata = {}) {
+  return { ...metadata, name: typeof metadata.name === 'string' && metadata.name ? metadata.name : fileStem(name),
+    buffer, volume: .75, mute: false };
+}
+
+
+function addChoice(target, name, value, label, display, defaultChoice = false) {
+  const option = el('label');
+  option.title = label;
+  const field = el('input');
+  field.type = 'radio';
+  field.name = name;
+  field.value = value;
+  field.defaultChecked = defaultChoice;
+  field.setAttribute('aria-label', label);
+  option.append(field, display);
+  $(target).append(option);
+}
+
+function mountTrackChoices() {
+  for (const [key, label] of Object.entries(trackIcons)) {
+    const display = el('span', 'choice');
+    display.append(icon(key));
+    addChoice('icon-choices', 'instrumentIcon', key, label, display);
+  }
+  addChoice('color-choices', 'color', '', 'Automaattinen pastelli', el('span', 'choice swatch auto'), true);
+  for (const [key, [label, color]] of Object.entries(trackColors)) {
+    const display = el('span', 'choice swatch');
+    display.style.setProperty('--swatch', color);
+    addChoice('color-choices', 'color', key, label, display);
+  }
+}
+
+function openTrackEditor(track = null) {
+  if (!canSaveTrack()) return;
+  trackBeingEdited = track;
+  trackDraft = null;
+  trackForm.reset();
+  trackForm.elements.trackName.value = track?.name ?? '';
+  trackForm.elements.instrumentIcon.value = track ? trackAppearance(track, 0).icon : 'music';
+  trackForm.elements.color.value = Object.hasOwn(trackColors, track?.color) ? track.color : '';
+  trackForm.elements.audio.required = !track;
+  $('track-audio-label').textContent = track ? 'Korvaa ääniraita (valinnainen)' : 'Ääniraita';
+  const attached = track?.midiId || track?.midiFile;
+  $('midi-current').hidden = !attached;
+  $('midi-current').textContent = attached ? 'Liitetty MIDI · ' + (track.midiName || track.midiFile?.name || 'MIDI-tiedosto') : '';
+  $('midi-remove').hidden = !attached;
+  $('track-error').textContent = '';
+  $('track-editor-title').textContent = track ? 'Muokkaa raitaa' : 'Lisää raita';
+  $('track-editor').showModal();
+}
+
+async function saveBandTrack(details, audio, midi, track, removeMidi) {
+  if (!details.name) throw new Error('Anna raidalle nimi.');
+  if (!track && !audio) throw new Error('Valitse äänitiedosto.');
+  if (audio && !isAudio({ name: audio.name, mimeType: audio.type })) {
+    throw new Error('Valitse ääniraita, esimerkiksi WAV-, MP3-, FLAC- tai M4A-tiedosto.');
+  }
+  if (midi) {
+    const header = new Uint8Array(await midi.slice(0, 14).arrayBuffer());
+    if (header.length < 14 || String.fromCharCode(...header.subarray(0, 4)) !== 'MThd') {
+      throw new Error('Valitse tavallinen .mid- tai .midi-tiedosto.');
+    }
+  }
+  let buffer = track?.buffer;
+  if (audio) {
+    try { buffer = await player.context().decodeAudioData(await audio.arrayBuffer()); }
+    catch { throw new Error('Ääniraitaa ei voitu avata. Kokeile WAV- tai MP3-versiota.'); }
+  }
+  if (song.id === 'demo') {
+    const midiFile = midi || (removeMidi ? null : track?.midiFile);
+    return { ...details, id: track?.id ?? crypto.randomUUID(), buffer, midiFile, midiName: midiFile ? midi?.name || track?.midiName : undefined };
+  }
+  if (!drive.connected) throw new Error('Yhdistä Drive uudelleen ennen tallentamista.');
+  const describe = file => file ? [file.name, file.size, file.lastModified] : null;
+  const signature = JSON.stringify([song.id, track?.id, describe(audio), describe(midi)]);
+  if (trackDraft?.signature !== signature) trackDraft = { signature, id: crypto.randomUUID() };
+  const files = await drive.children(song.folder);
+  const { configFile } = findSongFiles(files);
+  const audioOnly = track && audio && !midi && !removeMidi &&
+    details.name === track.name && details.icon === trackAppearance(track, 0).icon &&
+    details.color === (Object.hasOwn(trackColors, track.color) ? track.color : undefined);
+  if (!audioOnly) checkSongFile(configFile, songStorage.configFile, SETTINGS);
+  async function putPart(type, file, mimeType, name) {
+    const existing = files.find(item => item.appProperties?.reenisDraft === trackDraft.id && item.appProperties?.reenisPart === type);
+    if (existing) return existing;
+    let suffix = 2;
+    while (files.some(item => nameKey(item.name) === nameKey(name))) {
+      if (type === 'audio') throw new Error('Kansiossa on jo äänitiedosto nimellä ' + name + '.');
+      name = fileStem(file.name) + ' (' + suffix++ + ').mid';
+    }
+    return drive.upload({
+      name, parents: [song.id], mimeType, appProperties: { reenisDraft: trackDraft.id, reenisPart: type }
+    }, file.slice(0, file.size, mimeType));
+  }
+  const audioFile = track ? files.find(file => file.id === track.id && file.name === track.fileName)
+    : await putPart('audio', audio, audio.type || 'application/octet-stream', audio.name);
+  if (!audioFile) throw new Error('Äänitiedosto on siirretty tai nimetty uudelleen Drivessa. Avaa biisi uudelleen.');
+  if (track && audio && !canUseFile(audioFile)) {
+    throw new Error('Avaa äänitiedosto Google-valitsimessa ja tarkista sen muokkausoikeus.');
+  }
+  const replaceAudio = () => {
+    const mimeType = audio.type || 'application/octet-stream';
+    return drive.upload({ mimeType }, audio.slice(0, audio.size, mimeType), audioFile.id);
+  };
+  if (audioOnly) {
+    await replaceAudio();
+    return { buffer };
+  }
+  const midiFile = midi ? await putPart('midi', midi, 'audio/midi', /\.midi?$/i.test(midi.name) ? midi.name : midi.name + '.mid') : null;
+  const updated = { ...details };
+  if (midiFile) updated.midi = midiFile.name;
+  else if (removeMidi) updated.midi = null;
+
+  const tracks = updateTrackSettings(song.trackSettings, audioFile.name, updated);
+  const settings = { ...songStorage.settings, tracks };
+  const lastConfig = audio || midi ? findSongFiles(await drive.children(song.folder)).configFile : configFile;
+  checkSongFile(lastConfig, configFile, SETTINGS);
+  songStorage.configFile = await saveNamedFile(drive, song.id, lastConfig, SETTINGS, jsonBlob(settings));
+  songStorage.settings = settings;
+  song.trackSettings = tracks;
+
+  if (track && audio) await replaceAudio();
+  const { metadata } = trackSources(
+    [...files.filter(file => file.id !== audioFile.id && file.id !== midiFile?.id), audioFile, ...(midiFile ? [midiFile] : [])],
+    tracks
+  ).find(item => item.file.id === audioFile.id);
+  return { ...metadata, id: audioFile.id, buffer };
+}
+
+function reloadTracks(tracks, restartAtEnd = false) {
+  const rate = Number($('speed').value);
+  const wasPlaying = player.playing;
+  const position = player.now();
+  const wasNearEnd = position >= player.duration;
+  tempoJob?.abort();
+  tempoJob = null;
+  resumeAfterTempo = wasPlaying || resumeAfterTempo;
+  cancelAnimationFrame(frame);
+  player.use(tracks);
+  if (!restartAtEnd || !wasNearEnd) player.seek(position);
+  player.setLoop(loopRange(loopStart, loopEnd, player.duration));
+  waveform = peaksFor(tracks, player.duration);
+  renderSong();
+  if (rate !== 1) void changeTempo(rate);
+  else if (resumeAfterTempo) {
+    resumeAfterTempo = false;
+    void togglePlay(false);
+  }
+}
+
+async function pickSong() {
+  if (!drive.connected) return showDrive();
+  if (!config.apiKey || !config.projectNumber) return showDrive('Kansion valinta vaatii Picker-selainavaimen ja projektin numeron.');
+  try {
+    const [item] = await drive.pick(config, { folders: true, parent: root.id, sharedDrive: Boolean(root.driveId) });
+    if (!item || item.id === root.id) return;
+    const folder = await drive.get(item.id);
+    if (nameKey(folder.name) === '_reenis' || !folder.parents?.includes(root.id)) throw new Error('Valitse biisikansio suoraan bändin pääkansion alta.');
+    await openSong(folder);
+  } catch (error) { notify(friendlyError(error)); }
+}
+
+async function pickSongFiles(folder) {
+  if (!drive.connected) return showDrive();
+  try {
+    const picked = await drive.pick(config, { parent: folder.id, sharedDrive: Boolean(folder.driveId) });
+    if (picked.length) await openSong(folder, false);
+  } catch (error) { notify(friendlyError(error)); }
+}
+
+function openEditor(mode) {
+  editMode = mode;
+  const content = mode === 'create' ? defaults : song;
+  editor.reset();
+  editor.elements.title.readOnly = mode === 'edit' && song.id !== 'demo';
+  for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = mode !== 'create';
+  for (const [name, value] of Object.entries(cleanSheet(content))) editor.elements[name].value = value;
+  $('editor-title').textContent = mode === 'create' ? 'Tuo biisi' : 'Biisin ajoitus';
+  $('editor-submit').textContent = mode === 'create' ? 'Tuo Driveen' : 'Tallenna';
+  $('editor-error').textContent = '';
+  $('file-fields').hidden = mode !== 'create';
+  editor.elements.audio.required = mode === 'create';
+  $('capture').disabled = mode === 'create' || !player.duration;
+  $('editor-play').hidden = mode === 'create' || !player.duration;
+  $('editor').showModal();
+}
+
+async function createSong(data, audioFiles) {
+  const selected = root;
+  if (!selected || !drive.connected) throw new Error('Yhdistä Drive ja valitse kansio.');
+  if (selected.capabilities?.canAddChildren === false) throw new Error('Tähän kansioon tarvitaan kirjoitusoikeus.');
+  if (!audioFiles.length) throw new Error('Lisää ainakin yksi ääniraita.');
+  if (nameKey(data.title) === '_reenis') throw new Error('Valitse biisille muu nimi kuin _reenis.');
+  if (audioFiles.some(file => !isAudio({ name: file.name, mimeType: file.type }))) {
+    throw new Error('Valitse ääniraitoja, esimerkiksi WAV-, MP3-, FLAC- tai M4A-tiedostoja.');
+  }
+  if (new Set(audioFiles.map(file => nameKey(file.name))).size !== audioFiles.length) {
+    throw new Error('Anna jokaiselle äänitiedostolle oma nimi.');
+  }
+  const signature = JSON.stringify([selected.id, data.title, audioFiles.map(file => [file.name, file.size, file.lastModified])]);
+  let draft = importDraft;
+  if (!draft || draft.signature !== signature) {
+    draft = { signature, importId: crypto.randomUUID(), buffers: [] };
+    importDraft = draft;
+  }
+  const context = player.context();
+  for (const [index, file] of audioFiles.entries()) {
+    if (draft.buffers[index]) continue;
+    $('editor-submit').textContent = 'Tarkistetaan raita ' + (index + 1) + ' / ' + audioFiles.length;
+    try {
+      draft.buffers[index] = newTrack(file.name, await context.decodeAudioData(await file.arrayBuffer()), { fileName: file.name });
+    } catch {
+      throw new Error('Selain ei osannut avata raitaa ”' + file.name + '”. Kokeile WAV- tai MP3-versiota.');
+    }
+  }
+  if (!draft.folder) {
+    const siblings = await drive.children(selected);
+    draft.folder = siblings.find(file => file.appProperties?.reenisImport === draft.importId) ||
+      await drive.folder(data.title, selected.id, { reenisState: 'importing', reenisImport: draft.importId });
+  }
+  const known = await drive.children(draft.folder);
+  for (const [index, file] of audioFiles.entries()) {
+    if (known.some(entry => entry.appProperties?.reenisTrack === String(index))) continue;
+    $('editor-submit').textContent = 'Lähetetään raita ' + (index + 1) + ' / ' + audioFiles.length;
+    const mime = file.type || 'application/octet-stream';
+    const saved = await drive.upload({ name: file.name, parents: [draft.folder.id], mimeType: mime, appProperties: { reenisTrack: String(index) } },
+      file.type ? file : file.slice(0, file.size, mime));
+    known.push({ ...saved, appProperties: { reenisTrack: String(index) } });
+  }
+  $('editor-submit').textContent = 'Tallennetaan sanat ja soinnut';
+  const settings = songTiming(data);
+  const existing = findSongFiles(known);
+  const configFile = await saveNamedFile(drive, draft.folder.id, existing.configFile, SETTINGS, jsonBlob(settings));
+  const sheetFile = await saveNamedFile(drive, draft.folder.id, existing.sheetFile, SHEET, reenisChartBlob(data.chart));
+  for (const [index, track] of draft.buffers.entries()) {
+    track.id = known.find(file => file.appProperties?.reenisTrack === String(index))?.id;
+  }
+  const folder = await (await drive.request('/files/' + draft.folder.id, {
+    fields: 'id,name,driveId,capabilities(canAddChildren)', supportsAllDrives: true
+  }, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ appProperties: { reenisState: 'ready' } })
+  })).json();
+  cancelAnimationFrame(frame);
+  song = { ...data, title: songTitle(folder.name), id: folder.id, folder, trackSettings: {} };
+  songStorage = { configFile, sheetFile, lyricsFile: sheetFile, settings };
+  updateSongUrl(folder);
+  resetTrackPlayback(draft.buffers);
+  waveform = peaksFor(player.tracks, player.duration);
+  importDraft = null;
+  if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title: songTitle(folder.name), folder });
+  renderSong();
+  notify('”' + song.title + '” tallennettiin Driveen.');
+}
+
+function updateSongName() {
+  const entry = library.find(entry => entry.id === song.id);
+  if (entry) entry.title = song.title;
+}
+
+async function saveEdit(data, refresh = renderSong) {
+  if (song.id === 'demo') {
+    Object.assign(demo, data);
+    writeLocal(demoKey, cleanSheet(demo));
+    refresh();
+    notify('Demon muutokset tallennettiin tähän selaimeen.');
+    return;
+  }
+  if (!drive.connected) throw new Error('Yhdistä Drive uudelleen. Teksti on yhä editorissa.');
+  const timing = songTiming(data);
+  const timingChanged = Object.entries(timing).some(([key, value]) => song[key] !== value);
+  const lyricsChanged = data.chart !== song.chart;
+  const saveChart = lyricsChanged || (!songStorage.sheetFile && canEditChart());
+  if (!timingChanged && !saveChart) return;
+  const { configFile, sheetFile, lyricsFile } = findSongFiles(await drive.children(song.folder));
+  const checkChart = async files => {
+    await checkSheetFile(drive, files.sheetFile, songStorage.sheetFile, song.chart);
+    if (!files.sheetFile) checkSongFile(files.lyricsFile, songStorage.lyricsFile, files.lyricsFile?.name ?? 'Sanoitus', false);
+  };
+  if (timingChanged) checkSongFile(configFile, songStorage.configFile, SETTINGS);
+  if (saveChart) await checkChart({ sheetFile, lyricsFile });
+  if (timingChanged) {
+    const settings = { ...songStorage.settings, ...timing };
+    songStorage.configFile = await saveNamedFile(drive, song.id, configFile, SETTINGS, jsonBlob(settings));
+    songStorage.settings = settings;
+    Object.assign(song, timing);
+  }
+  if (saveChart) {
+    if (timingChanged) await checkChart(findSongFiles(await drive.children(song.folder)));
+    const saved = await saveNamedFile(drive, song.id, sheetFile, SHEET, reenisChartBlob(data.chart));
+    songStorage.sheetFile = saved;
+    songStorage.lyricsFile = saved;
+  }
+  Object.assign(song, data);
+  updateSongName();
+  refresh();
+  notify('Sanat ja soinnut tallennettiin Driveen.');
+}
+
+function showDrive(message = '') {
+  if (config.clientId) drive.prepareIdentity().catch(err => { $('drive-error').textContent = friendlyError(err); });
+  $('drive-error').textContent = message;
+  renderDriveDialog();
+  if (!$('drive-dialog').open) $('drive-dialog').showModal();
+}
+
+function renderDriveDialog() {
+  $('drive-state').textContent = drive.connected
+    ? (root ? 'Valittu kansio: ' + root.name : 'Valitse bändin pääkansio tai luo uusi kansio.')
+    : config.clientId ? 'Yhdistä Google-tili, jolla on oikeus bändin Drive-kansioon.'
+      : 'Drive-yhteyttä ei ole määritetty tähän julkaisuun.';
+  $('authorize').hidden = drive.connected || !config.clientId;
+  $('pick-root').hidden = !drive.connected;
+  $('make-root').hidden = !drive.connected;
+  $('allow-read').hidden = !drive.connected || drive.canReadAll;
+  $('disconnect').hidden = !drive.connected;
+}
+
+async function restoreRoot(folderId) {
+  const previous = readLocal(folderKey);
+  const id = folderId ?? previous?.id;
+  if (!id) return;
+  if (previous?.key && previous.id === id) drive.keys.set(id, previous.key);
+  const token = drive.token;
+  try {
+    const folder = await drive.get(id);
+    if (drive.token !== token) return;
+    if (folder?.mimeType !== FOLDER || folder.trashed) throw new Error('Drive-kansiota ei löydy.');
+    if (root?.id === folder.id) await refreshLibrary();
+    else if (!root) await selectedRoot(folder);
+  } catch {
+    root = null;
+    library = [];
+    importDraft = null;
+    renderLibrary();
+    $('drive-error').textContent = drive.connected
+      ? 'Aiempi kansio ei auennut. Valitse se uudelleen Google-valitsimessa.'
+      : 'Drive-yhteys vanheni. Yhdistä uudelleen.';
+  }
+}
+
+async function restoreSongFromUrl() {
+  const href = location.href;
+  const route = songRouteFromUrl();
+  if (!route || song.id || loadJob || !drive.connected) return;
+  const token = drive.token;
+  try {
+    let folder;
+    if (route.folderId) {
+      if (root?.id !== route.folderId) return;
+      const matches = library.filter(entry => songSlug(entry.folder.name) === route.slug);
+      if (matches.length > 1 && !route.id) throw new Error('Kansiossa on samalla nimellä useampi biisi. Valitse biisi kirjastosta.');
+      folder = (route.id ? matches.find(entry => entry.id === route.id) : matches[0])?.folder;
+    } else {
+      folder = library.find(entry => entry.id === route.id)?.folder ?? await drive.get(route.id);
+    }
+    if (token !== drive.token || href !== location.href || song.id || loadJob) return;
+    if (folder?.mimeType !== FOLDER || folder.trashed || nameKey(folder.name) === '_reenis' ||
+        folder.appProperties?.reenisState === 'importing') {
+      throw new Error('Linkin biisikansiota ei löydy.');
+    }
+    await openSong(folder, false);
+  } catch (error) {
+    if (!song.id && !loadJob && href === location.href) {
+      notify('Biisiä ei voitu avata linkistä. ' + friendlyError(error));
+    }
+  }
+}
+
+async function restoreDriveSelection() {
+  await restoreRoot(songRouteFromUrl()?.folderId);
+  await restoreSongFromUrl();
+  renderLibrary();
+  renderDriveDialog();
+}
+
+async function authorize(extended = false) {
+  if (!config.clientId) return;
+  if (!globalThis.google?.accounts?.oauth2) {
+    try {
+      await drive.prepareIdentity();
+      $('drive-error').textContent = 'Google on valmis. Paina yhdistämispainiketta uudelleen.';
+    } catch (error) { $('drive-error').textContent = friendlyError(error); }
+    return;
+  }
+  try {
+    $('drive-error').textContent = '';
+    await drive.authorize(config.clientId, extended);
+    if (song.id === 'demo') showSongSelection(emptySong);
+    renderDriveDialog();
+    renderLibrary();
+    await restoreDriveSelection();
+    if (((root || song.folder) && !$('drive-error').textContent) || returnToRoom) {
+      $('drive-dialog').close();
+      waitingRestore?.();
+      if (returnToRoom) { returnToRoom = false; showEnsemble(); }
+    }
+  } catch (error) { $('drive-error').textContent = friendlyError(error); }
+}
+
+function setDriveError(error) {
+  showDrive(friendlyError(error));
+}
+
+function beginImport() {
+  if (!drive.connected || !root) return showDrive('Yhdistä Drive ja valitse kansio ennen biisin tuontia.');
+  if (root.capabilities?.canAddChildren === false) return notify('Biisin tuonti vaatii kirjoitusoikeuden pääkansioon.');
+  openEditor('create');
+}
+
+document.querySelectorAll('[data-icon]').forEach(element => element.append(icon(element.dataset.icon)));
+document.querySelectorAll('[data-close]').forEach(button => {
+  button.onclick = () => { if (!busy && !trackSaving) $(button.dataset.close).close(); };
+});
+$('editor').addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+$('track-editor').addEventListener('cancel', event => { if (trackSaving) event.preventDefault(); });
+mountTrackChoices();
+trackForm.elements.audio.onchange = () => {
+  const file = trackForm.elements.audio.files[0];
+  if (!file || trackForm.elements.trackName.value.trim()) return;
+  trackForm.elements.trackName.value = file.name.replace(/\.[^.]+$/, '').slice(0, 90);
+  trackForm.elements.instrumentIcon.value = trackAppearance({ name: file.name }, 0).icon;
+};
+trackForm.onsubmit = async event => {
+  event.preventDefault();
+  if (trackSaving) return;
+  const data = new FormData(trackForm);
+  const details = { name: data.get('trackName').trim(), icon: data.get('instrumentIcon'), color: data.get('color') || undefined };
+  const audio = trackForm.elements.audio.files[0];
+  const midi = trackForm.elements.midi.files[0];
+  trackSaving = true;
+  $('track-save').disabled = true;
+  $('track-error').textContent = '';
+  try {
+    const updated = await saveBandTrack(details, audio, midi, trackBeingEdited, data.has('removeMidi'));
+    if (trackBeingEdited) {
+      Object.assign(trackBeingEdited, updated);
+      if (audio) reloadTracks(player.tracks);
+      else {
+        renderTracks();
+        if (!$('score-panel').hidden) {
+          refreshScoreTracks();
+          void loadScore();
+        }
+      }
+    } else reloadTracks([...player.tracks, { volume: .75, mute: false, ...updated }], true);
+    if (song.id === 'demo') notify('Demoraidan tiedot säilyvät tämän istunnon ajan.');
+    else notify('Raita tallennettiin Driveen.');
+    $('track-editor').close();
+  } catch (error) { $('track-error').textContent = friendlyError(error); }
+  finally {
+    trackSaving = false;
+    $('track-save').disabled = false;
+  }
+};
+$('ensemble-button').onclick = showEnsemble;
+$('help-button').onclick = () => $('help-dialog').showModal();
+$('ensemble-active').onclick = showEnsemble;
+$('ensemble-create').onclick = createRoom;
+$('ensemble-drive').onclick = openDriveForRoom;
+$('ensemble-join').onclick = async () => {
+  const value = $('ensemble-invite').value.trim();
+  try {
+    const file = !value && root ? await bandSessionFile(drive, root) : null;
+    const id = roomId(value) ?? file?.id;
+    if (id) await joinRoom(id);
+    else {
+      roomError = value ? 'Liitä reeniksen yhteissoiton kutsulinkki.'
+        : 'Bändin sessiota ei vielä näy. Käytä kutsulinkkiä tai avaa sessio.json Drivesta.';
+      renderRoom();
+    }
+  } catch (error) { roomError = friendlyError(error); renderRoom(); }
+};
+$('ensemble-pick').onclick = pickRoom;
+$('ensemble-song').onclick = openRoomSong;
+$('ensemble-end').onclick = closeRoom;
+$('ensemble-copy').onclick = async () => {
+  const field = $('ensemble-link');
+  try { await navigator.clipboard.writeText(field.value); notify('Kutsulinkki kopioitiin.'); }
+  catch { field.focus(); field.select(); }
+};
+$('drive-button').onclick = () => showDrive();
+$('library-button').onclick = () => {
+  renderLibrary();
+  $('library').showModal();
+  refreshLibrary().catch(error => notify(friendlyError(error)));
+};
+$('new-song').onclick = () => { $('library').close(); beginImport(); };
+$('performance').onclick = () => setPerformance(!document.body.classList.contains('performance'));
+$('lyrics-view').onclick = () => setSongView(false);
+$('score-view').onclick = () => {
+  if ($('score-panel').hidden) setSongView(true);
+};
+$('score-text').checked = readLocal(scoreTextKey) === true;
+$('score-text').onchange = event => {
+  writeLocal(scoreTextKey, event.target.checked);
+  scoreColumns = 0;
+  redrawScore();
+};
+$('score-track').onchange = () => {
+  scoreTrack = player.tracks[Number($('score-track').value)];
+  void loadScore();
+};
+$('add-track').onclick = () => openTrackEditor();
+$('search').oninput = renderLibrary;
+$('edit').onclick = () => setChartEditing(true);
+$('chart-import').onclick = () => {
+  if ($('chart-import').disabled) return;
+  closeQuickEdit();
+  $('chart-import-text').value = '';
+  $('chart-import-error').textContent = '';
+  const replacing = Boolean(song.chart.trim());
+  $('chart-import-replace').hidden = !replacing;
+  $('chart-import-save').textContent = replacing ? 'Korvaa sanat ja soinnut' : 'Tuo';
+  $('chart-import-dialog').showModal();
+};
+$('chart-import-dialog').addEventListener('cancel', event => {
+  if (busy) event.preventDefault();
+});
+$('chart-import-form').onsubmit = async event => {
+  event.preventDefault();
+  if (busy || !canEditSong() || !canEditChart()) return;
+  const input = $('chart-import-text');
+  const errorText = $('chart-import-error');
+  const source = input.value.trim();
+  if (!parseChart(source).count) {
+    errorText.textContent = 'Lisää vähintään yksi tahti.';
+    return;
+  }
+  const submit = $('chart-import-save');
+  busy = true;
+  submit.disabled = true;
+  input.readOnly = true;
+  errorText.textContent = '';
+  try {
+    await saveEdit({ ...cleanSheet(song), chart: source });
+    $('chart-import-dialog').close();
+  } catch (error) {
+    errorText.textContent = friendlyError(error);
+    if (!drive.connected && song.folder) showDrive('Yhdistä Drive uudelleen ja jatka tuontia.');
+  } finally {
+    busy = false;
+    submit.disabled = false;
+    input.readOnly = false;
+  }
+};
+$('timing').onclick = () => openEditor('edit');
+$('chart-save').onclick = saveVisualChart;
+$('chart-cancel').onclick = () => setChartEditing(false);
+$('play').onclick = () => togglePlay();
+$('restart').onclick = () => seek(player.loop?.start ?? 0);
+$('loop-start').onclick = () => setLoopPoint('start');
+$('loop-end').onclick = () => setLoopPoint('end');
+$('loop-clear').onclick = () => setPracticeLoop(null, null, null);
+const countPreference = readLocal(countKey);
+$('count-in').checked = countPreference?.start === true;
+$('count-between').checked = countPreference?.between === true;
+$('count-in').onchange = countPreferenceChanged;
+$('count-between').onchange = countPreferenceChanged;
+$('speed').onchange = event => changeTempo(Number(event.target.value));
+$('seek').oninput = event => seek(Number(event.target.value));
+$('follow').onchange = () => updateTime(true);
+$('master').oninput = event => {
+  player.setMaster(Number(event.target.value) / 100);
+  $('master-value').textContent = event.target.value + ' %';
+};
+$('capture').onclick = () => {
+  editor.elements.offset.value = player.now().toFixed(3);
+};
+$('editor-play').onclick = () => togglePlay();
+$('chord').onclick = () => {
+  const text = editor.elements.chart;
+  const at = text.selectionStart;
+  text.setRangeText('[Am]', at, at, 'end');
+  text.focus();
+  text.setSelectionRange(at + 1, at + 3);
+};
+$('bar').onclick = () => {
+  const text = editor.elements.chart;
+  text.setRangeText(' | ', text.selectionStart, text.selectionEnd, 'end');
+  text.focus();
+};
+editor.onsubmit = async event => {
+  event.preventDefault();
+  if (busy) return;
+  const data = Object.fromEntries(new FormData(editor));
+  const submit = $('editor-submit');
+  busy = true;
+  submit.disabled = true;
+  $('editor-error').textContent = '';
+  try {
+    const sheet = readSheet({
+      title: data.title.trim(), bpm: Number(data.bpm), meter: data.meter,
+      unit: Number(data.unit), offset: Number(data.offset), chart: data.chart
+    });
+    if (!sheet.title) throw new Error('Anna biisille nimi.');
+    if (editMode === 'create') await createSong(sheet, [...editor.elements.audio.files]);
+    else await saveEdit(sheet);
+    $('editor').close();
+  } catch (error) {
+    $('editor-error').textContent = friendlyError(error);
+    if (!drive.connected && (editMode === 'create' || song.id !== 'demo')) {
+      const savedData = cleanSheet({
+        ...data, bpm: Number(data.bpm), unit: Number(data.unit), offset: Number(data.offset)
+      });
+      const target = song.id;
+      const mode = editMode;
+      waitingRestore = () => {
+        waitingRestore = null;
+        if (mode === 'edit' && song.id !== target) {
+          notify('Avaa sama biisi uudelleen ja liitä talteen kopioitu teksti editoriin.');
+          window.prompt('Kopioi muokkaamasi teksti talteen', savedData.chart);
+          return;
+        }
+        $('editor').showModal();
+        for (const [key, value] of Object.entries(savedData)) editor.elements[key].value = value;
+      };
+      $('editor').close();
+      showDrive('Drive-yhteys vanheni. Yhdistä uudelleen jatkaaksesi muokkausta.');
+    }
+  } finally {
+    busy = false;
+    submit.disabled = false;
+    submit.textContent = editMode === 'create' ? 'Tuo Driveen' : 'Tallenna';
+  }
+};
+
+$('authorize').onclick = () => authorize();
+$('allow-read').onclick = () => authorize(true);
+
+$('pick-root').onclick = async () => {
+  if (!config.apiKey || !config.projectNumber) {
+    $('drive-error').textContent = 'Drive-tiedostovalitsinta ei ole määritetty tähän julkaisuun.';
+    return;
+  }
+  $('drive-dialog').close();
+  try {
+    const [item] = await drive.pick(config, { folders: true });
+    if (!item) return showDrive();
+    await selectedRoot(await drive.get(item.id));
+    await restoreSongFromUrl();
+    notify('Drive-kansio yhdistetty.');
+  } catch (error) { setDriveError(error); }
+};
+
+$('make-root').onclick = async function () {
+  this.disabled = true;
+  try {
+    await selectedRoot(await drive.folder('reenis'));
+    $('drive-dialog').close();
+    notify('reenis-kansio luotiin Driveen. Voit jakaa sen bändille Drivessa.');
+  } catch (error) { setDriveError(error); }
+  finally { this.disabled = false; }
+};
+
+$('disconnect').onclick = () => {
+  drive.disconnect();
+  root = null;
+  library = [];
+  importDraft = null;
+  waitingRestore = null;
+  openDemo();
+  renderDriveDialog();
+};
+
+$('export').onclick = async function () {
+  if (!drive.connected) return showDrive('Yhdistä Drive uudelleen ennen vientiä.');
+  const selected = song;
+  this.disabled = true;
+  try {
+    const doc = await drive.exportDocs(selected.title, selected.id, docsHtml(selected));
+    notify('Google Docs luotiin biisikansioon.', 'https://docs.google.com/document/d/' + encodeURIComponent(doc.id) + '/edit', 'Avaa asiakirja');
+  } catch (error) { notify(friendlyError(error)); }
+  finally { this.disabled = !song.folder || song.folder.capabilities?.canAddChildren === false; }
+};
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.querySelector('dialog[open]') &&
+      document.body.classList.contains('performance')) {
+    setPerformance(false);
+    $('performance').focus();
+    return;
+  }
+  if (editingChart || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.repeat || document.querySelector('dialog[open]') ||
+      event.target.closest('button, input, textarea, select, a, [contenteditable]')) return;
+  if (event.code === 'Space') {
+    event.preventDefault();
+    togglePlay();
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    seek(player.now() + (event.key === 'ArrowLeft' ? -5 : 5));
+  }
+});
+new ResizeObserver(draw).observe($('wave'));
+new ResizeObserver(() => fitLyricTracks($('sheet'))).observe($('sheet'));
+new ResizeObserver(() => {
+  redrawScore();
+  fitLyricTracks($('score'));
+}).observe($('score'));
+const connected = drive.restoreAuthorization(config.clientId);
+if (connected || songRouteFromUrl()) showSongSelection(emptySong);
+else openDemo();
+if (location.hash === '#nuotit') setSongView(true);
+inviteId = roomId(new URLSearchParams(location.hash.slice(1)).get('yhteissoitto') ?? '');
+if (connected) {
+  void restoreDriveSelection().then(() => {
+    if (inviteId) showEnsemble();
+  });
+} else if (inviteId) showEnsemble();

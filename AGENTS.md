@@ -1,0 +1,39 @@
+# Reeniksen tekninen kuvaus
+
+## Rakenne ja kehitys
+
+Reenis on staattinen selainohjelma. `dist/` on käsin ylläpidetty lähdekoodi. Ohjelmassa on natiivit ES-moduulit, Web Audio, Canvas ja SVG. Google Identity Services ja Google Picker ladataan tarvittaessa. Nodea käytetään tarkistuksiin ja julkaistavan kansion valmisteluun. Pakettiasennusta ja käännösvaihetta ei tarvita.
+
+| Tiedostot | Vastuu |
+| --- | --- |
+| `index.html`, `style.css`, `app.mjs` | Käyttöliittymä, tapahtumat, sovelluksen tila, näkymien päivitys ja URL-reititys |
+| `drive.mjs`, `config.mjs`, `song-files.mjs` | Google OAuth, Picker, Drive API, tiedostomuodot ja biisikansioiden tulkinta |
+| `chart.mjs`, `chart-edit.mjs`, `chart-quick.mjs`, `lyric-layout.mjs`, `section-links.mjs` | Sointusivun jäsennys, koko sivun editori, pikamuokkaus, sanojen asettelu ja osioiden synkronointi |
+| `audio.mjs`, `stretch.mjs`, `practice.mjs` | Raidat, toisto, miksaus, tempon hidastus, playhead, silmukka ja sisäänlasku |
+| `midi.mjs`, `score.mjs` | MIDI:n luku ja SVG-nuottinäkymä |
+| `ensemble.mjs` | Yhteissoiton Drive-viestit, ohjaajan kellon arviointi ja osallistujien näkymän synkronointi |
+
+Käynnistä paikallinen HTTP-palvelin README:n mukaan. Aja `node --test tests/*.test.mjs` ja `node --check` muuttuneille moduuleille. Kokeile selaimessa demoa sekä toiminnon normaalia käyttöreittiä. Drive- ja MIDI-muutoksissa tarkista myös sivun päivitys ja saman kappaleen avaaminen uudelleen. Pidä sovellus lähtökohtaisesti staattisena.
+
+## Drive ja tallennus
+
+- Bändin pääkansion suorissa alikansioissa ovat biisit. Kansion nimestä muodostuu biisin nimi korvaamalla alaviivat välilyönneillä. Äänitiedostot ovat erillisiä raitoja. Saman tiedostonimivarren `.mid` tai `.midi` liittyy raitaan automaattisesti. `config.json` voi ohittaa MIDI-kytkennän.
+- `config.json` sisältää valinnaiset `bpm`, `meter`, `unit` ja `offset` sekä `tracks`-olion. `tracks` käyttää äänitiedoston nimeä avaimena ja tukee kenttiä `name`, `icon`, `color` ja `midi`. MIDI-arvo `null` estää automaattisen kytkennän.
+- Sointusivun lukujärjestys on `sheet.reenis.json`, `sanat.md`, `sanat.txt`. Varsinainen tallennus käyttää JSON-muotoa `{ "version": 1, "chart": "..." }`. Tekstitiedostot toimivat lähtöaineistona ensimmäiseen tallennukseen asti. Säilytä tallennuksessa tiedostotunnisteen ja version tarkistus. Jos sheetin versionumero poikkeaa, tarkista tallennettu sisältö ennen kirjoitusta.
+- OAuthin `drive.file` on perustila. Picker valtuuttaa valitut tiedostot. Automaattinen kansioluku pyytää lisäksi `drive.readonly`-laajuuden. Käyttöoikeustunnus säilyy saman välilehden `sessionStorage`ssa voimassaoloaikansa ja valittu Drive-kansio tallentuu `localStorage`en. Julkaisuun valmistellut Google-asetukset luetaan `config.mjs`:stä.
+
+## Sointusivu ja ajastus
+
+Tuonnissa `# Otsikko` aloittaa osion, `|` erottaa tahdit ja `[Am]` merkitsee soinnun. Rivinvaihto voi myös aloittaa uuden tahtirivin. Vanhojen sheetien välilyöntiajoitus ja `_`-iskuerotin pysyvät luettavina.
+
+Sovelluksen `chart`-tekstissä HTML-kommentit säilyttävät metatiedot. `reenis:timing` sitoo sanoituksen merkkipaikkoja tahdin iskuihin ja tallentaa soinnuille omat iskupaikat. Isku 1 on tahdin alku. Arvo 1,5 on puolikas isku sen jälkeen. Normalisoi sanojen ajoitus samojen sana- ja tavurajojen mukaan molemmissa editoreissa ja näytössä. Tavuviiva sallii tavun siirtämisen erikseen. `reenis:tag` tallentaa osion tunnisteen, ja `reenis:section` pitää kirjaa osiokopioista. Sointujen päivitys tunnisteella koskee vastaavia tahteja ja säilyttää kohteen sanat.
+
+Toiston paikat, silmukat ja kappaleen pituus lasketaan alkuperäisen äänen ajassa. Hidastus muuttaa soittimen puskureita ja ajan etenemisnopeutta. Tahtien kesto lasketaan temposta, tahtilajista ja BPM:n sykearvosta. Biisin `offset` on ensimmäisen tahdin alku sekunteina.
+
+## Yhteissoitto ja osoitteet
+
+Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa, arvioivat kellon eron ja päivittävät oman näkymän. Ääni kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.
+
+Biisilinkki on `/<bändikansion-ID>/<biisin-nimi>`, mahdollisen GitHub Pages -repositorion polun alla. `?biisi=<biisikansion-ID>` toimii myös tunnistehaussa ja erottaa tarvittaessa samannimiset biisit. `#yhteissoitto=...` välittää sessiotiedoston tunnisteen ja `#nuotit` avaa nuottinäkymän. Säilytä julkaisupolun etuliite ja URL:n muut parametrit reittiä muuttaessa. `index.html` laskee suorien polkujen suhteellisten resurssien juuren ennen CSS:n ja moduulin latausta. GitHub Pages -työnkulku ei tarvitse ChatGPT Sites -projektin tunnistetta.
+
+Työnkulku `.github/workflows/pages.yml` tarkistaa syntaksin ja savutestit ennen julkaisua. Pull request -ajo tarkistaa koodin. Julkaisuajo kopioi lähteen `site-build/`-kansioon komennolla `node scripts/prepare-site.mjs` ja julkaisee sen. Komento lukee kolme nimettyä selainasetusta ensin ympäristömuuttujista ja sitten Gitin ohittamasta `.env.local`-tiedostosta. Se kirjoittaa asetukset luotuun `config.mjs`-tiedostoon JSON-muodossa ja lisää `404.html`-aloitussivun.

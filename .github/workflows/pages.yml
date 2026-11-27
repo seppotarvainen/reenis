@@ -1,0 +1,64 @@
+name: Reenis CI and GitHub Pages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check JavaScript syntax
+        run: |
+          for file in dist/*.mjs scripts/*.mjs; do
+            node --check "$file" || exit 1
+          done
+      - name: Run tests
+        run: node --test tests/*.test.mjs
+
+  build:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare Pages files
+        env:
+          REENIS_GOOGLE_CLIENT_ID: ${{ secrets.REENIS_GOOGLE_CLIENT_ID }}
+          REENIS_GOOGLE_PICKER_API_KEY: ${{ secrets.REENIS_GOOGLE_PICKER_API_KEY }}
+          REENIS_GOOGLE_PROJECT_NUMBER: ${{ secrets.REENIS_GOOGLE_PROJECT_NUMBER }}
+        run: node scripts/prepare-site.mjs
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages
+          path: site-build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: github-pages

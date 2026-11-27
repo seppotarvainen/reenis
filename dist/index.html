@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="fi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Bändin treenisoitin, mikseri ja sointusivu.">
+  <title>reenis — bändin treenisoitin</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff9c57'/%3E%3Cpath d='M7 16h3l2-5 4 11 3-13 3 7h3' fill='none' stroke='%23111419' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script>
+    const songPath = location.pathname.match(/^(.*\/)[A-Za-z0-9_-]+\/[^/.]+\/?$/);
+    if (songPath && location.protocol !== 'file:') {
+      const base = document.createElement('base');
+      base.href = location.origin + songPath[1];
+      document.head.append(base);
+    }
+  </script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" data-icon="pulse"></span><strong>reenis<span>.</span></strong></div>
+    <div class="header-actions">
+      <button class="button small" id="ensemble-button" aria-haspopup="dialog"><span data-icon="ensemble"></span>Yhteissoitto</button>
+      <button class="button small" id="library-button" aria-haspopup="dialog"><span data-icon="library"></span>Biisikirjasto</button>
+      <button class="button small drive-button" id="drive-button"><span data-icon="drive"></span><span id="drive-label">Yhdistä Drive</span></button>
+      <button class="icon-button" id="help-button" type="button" aria-label="Käyttöohje" title="Käyttöohje" aria-haspopup="dialog">?</button>
+    </div>
+  </header>
+  <main id="workspace">
+    <div class="song-heading">
+      <div class="song-identity"><h1 id="song-title"></h1><div id="song-meta" class="song-meta"></div></div>
+      <div class="song-actions">
+        <button class="button small session-tag" id="ensemble-active" type="button" aria-haspopup="dialog" hidden><span data-icon="ensemble"></span><span id="ensemble-role"></span></button>
+        <div class="view-switch" role="group" aria-label="Kappaleen näkymä">
+          <button type="button" id="lyrics-view" aria-pressed="true" aria-controls="sheet">Sanat</button>
+          <button type="button" id="score-view" aria-pressed="false" aria-controls="score-panel">Nuotit</button>
+        </div>
+        <button class="button small" id="performance" aria-pressed="false"><span data-icon="expand"></span><span id="performance-label">Soittotila</span></button>
+      </div>
+    </div>
+    <div class="workspace-body">
+      <section class="card chart" aria-labelledby="chart-title">
+        <div class="card-head">
+          <div class="heading-icon"><span data-icon="music"></span><h2 id="chart-title">Sanat ja soinnut</h2></div>
+          <div class="chart-actions">
+            <button class="button small" id="timing"><span data-icon="sliders"></span>Ajoitus</button>
+            <button class="button small" id="edit"><span data-icon="edit"></span>Muokkaa</button>
+            <button class="button small" id="chart-import" aria-haspopup="dialog"><span data-icon="plus"></span>Tuo</button>
+            <button class="button small" id="export" disabled><span data-icon="doc"></span>Vie Google Docsiin</button>
+          </div>
+        </div>
+        <div class="sheet" id="sheet" aria-label="Sanoitus ja soinnut"></div>
+        <div class="chart-edit-controls" id="chart-edit-controls" hidden>
+          <p class="hint">Vedä sanaa tai tavua iskulle tai iskun väliin. Shift-klikkaa välin ensimmäistä ja viimeistä sanaa ja vedä valintaa. Klikkaa sanaa muokataksesi tekstiä.</p>
+          <div class="form-error" id="chart-edit-error" role="alert"></div>
+          <div id="chart-edit-status" class="hint" role="status"></div>
+          <button class="button small" id="chart-cancel" type="button">Peruuta</button>
+          <button class="button small primary" id="chart-save" type="button">Tallenna</button>
+        </div>
+        <div class="sheet chart-edit-sheet" id="chart-edit-sheet" aria-label="Muokkaa sanoja ja sointuja" hidden></div>
+        <section class="score-panel" id="score-panel" aria-label="Nuottinäkymä" hidden>
+          <div class="score-toolbar">
+            <label for="score-track">MIDI-raita</label>
+            <select id="score-track"></select>
+            <label class="score-text-toggle"><input type="checkbox" id="score-text"> Näytä sanat ja soinnut</label>
+          </div>
+          <div class="score-sections" id="score-sections" role="group" aria-label="Kappaleen osiot"></div>
+          <div class="score-viewport" id="score-viewport">
+            <p class="score-status" id="score-status" role="status" hidden></p>
+            <div id="score"></div>
+          </div>
+        </section>
+        <div class="floating-mutes">
+          <div id="mute-tracks" role="group" aria-label="Raitojen mykistys"></div>
+        </div>
+        <div class="chart-footer"><label><input type="checkbox" id="follow" checked> Seuraa toistoa</label><span id="bar-status"></span></div>
+      </section>
+      <aside class="card mixer-panel" aria-labelledby="mixer-title">
+        <div class="card-head">
+          <div class="heading-icon"><span data-icon="sliders"></span><h2 id="mixer-title">Mikseri</h2></div>
+          <button class="button small" id="add-track" type="button"><span data-icon="plus"></span>Lisää raita</button>
+        </div>
+        <div id="tracks" aria-label="Raitojen mykistys ja voimakkuus"></div>
+        <div class="mixer-footer">
+          <div class="master-control"><label for="master">Master</label><input id="master" type="range" min="0" max="100" value="85"><output id="master-value" for="master">85 %</output></div>
+        </div>
+      </aside>
+    </div>
+    <section class="player card" aria-label="Soitin">
+      <div class="transport">
+        <button id="play" class="play" aria-label="Toista" data-icon="play"></button>
+        <button id="restart" class="icon-button restart" aria-label="Palaa alkuun" title="Palaa alkuun" data-icon="restart"></button>
+        <div class="clock"><strong id="time">0:00</strong><span>/</span><span id="duration">0:00</span></div>
+      </div>
+      <div class="timeline">
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="Toistokohta">
+      </div>
+      <div class="practice-tools">
+        <div class="loop-tools" role="group" aria-label="A–B-silmukan rajat">
+          <button class="button small loop-point start-point" id="loop-start" type="button" title="Aseta alku tähän" aria-label="Aseta silmukan alku nykyiseen toistokohtaan"><strong>A</strong><span id="start-value">—</span></button>
+          <button class="button small loop-point end-point" id="loop-end" type="button" title="Aseta loppu tähän" aria-label="Aseta silmukan loppu nykyiseen toistokohtaan"><strong>B</strong><span id="end-value">—</span></button>
+          <button class="icon-button loop-clear" id="loop-clear" type="button" aria-label="Poista silmukan rajat" title="Poista silmukan rajat" data-icon="close" disabled></button>
+        </div>
+        <div class="count-tools" role="group" aria-label="Sisäänlaskun asetukset">
+          <label><input type="checkbox" id="count-in"> Sisäänlasku</label>
+          <label id="count-between-label" hidden><input type="checkbox" id="count-between" disabled> Joka kierroksella</label>
+        </div>
+        <div class="tempo-tools">
+          <label for="speed">Tempo</label>
+          <select id="speed">
+            <option value="1">1×</option>
+            <option value=".75">0,75×</option>
+            <option value=".5">0,5×</option>
+          </select>
+          <output id="speed-note" for="speed" role="status"></output>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="library-panel help-panel">
+      <div class="dialog-head"><h2 id="help-title">Reeniksen käyttöohje</h2><button type="button" class="icon-button" data-close="help-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <section>
+        <h3>Avaa biisi</h3>
+        <p>Kokeile demoa tai valitse <strong>Yhdistä Drive</strong> ja bändin pääkansio. Avaa kappale <strong>Biisikirjastosta</strong>. Jos raitoja puuttuu, avaa kirjastosta <strong>Valitse biisin tiedostot</strong> ja valitse ne Google-valitsimessa.</p>
+      </section>
+      <section>
+        <h3>Treenaa</h3>
+        <p>Välilyönti käynnistää ja pysäyttää toiston. Klikkaa tahtia siirtyäksesi siihen. A ja B rajaavat silmukan, ja osion otsikon klikkaus valitsee koko osion. Klikkaa otsikkoa uudelleen poistaaksesi silmukan. Valitse tarvittaessa hitaampi tempo ja sisäänlasku.</p>
+        <p>Mikserin soitinkuvake mykistää raidan. <strong>Soittotila</strong> suurentaa sointusivun. <strong>Nuotit</strong> näyttää MIDI-raidan, jos sellainen on liitetty mikserissä.</p>
+      </section>
+      <section>
+        <h3>Muokkaa sanoja, sointuja ja raitoja</h3>
+        <p>Tuplaklikkaa perusnäkymässä sanaa tai sointua pikamuokkausta varten. Sointuja voi vetää iskulta toiselle. <strong>Muokkaa</strong>-näkymässä voit vetää myös sanoja tai tavuviivalla erotettuja tavuja. Valitse useita sanoja Shift-klikkauksella. Tahtiviivan valikosta lisäät tai poistat tahteja.</p>
+        <p>Anna saman kaavan osioille yhteinen tunniste. <strong>Päivitä muut</strong> kopioi tämän osion soinnut muihin. <strong>Päivitä tämä</strong> kopioi ensimmäisestä toisesta saman tunnisteen osiosta. <strong>Tuo</strong> korvaa koko sointusivun ja <strong>Vie Google Docsiin</strong> tekee siitä jaettavan asiakirjan biisikansioon.</p>
+        <p>Mikserissä voit lisätä raidan tai avata raidan muokkauksen, jossa voit korvata äänitiedoston ja liittää MIDI-tiedoston.</p>
+      </section>
+      <section>
+        <h3>Soittakaa yhdessä</h3>
+        <p>Ohjaaja avaa biisin, aloittaa session <strong>Yhteissoitto</strong>-valikosta ja jakaa kutsulinkin. Muut yhdistävät Driven, liittyvät ja avaavat session biisin. Ääni kuuluu ohjaajan laitteelta. Jokainen valitsee omalla laitteellaan sanat tai nuotit.</p>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="ensemble-dialog" aria-labelledby="ensemble-title">
+    <div class="library-panel">
+      <div class="dialog-head"><h2 id="ensemble-title">Yhteissoitto</h2><button type="button" class="icon-button" data-close="ensemble-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <p class="hint" id="ensemble-status" role="status"></p>
+      <div id="ensemble-setup" class="ensemble-fields">
+        <button class="button primary" type="button" id="ensemble-create">Aloita ohjaajana</button>
+        <label>Kutsulinkki (valinnainen)<input type="text" id="ensemble-invite" placeholder="Liitä kutsulinkki" autocomplete="off"></label>
+        <div class="ensemble-actions">
+          <button class="button" type="button" id="ensemble-join">Liity</button>
+          <button class="button" type="button" id="ensemble-pick">Valitse tiedosto Drivesta</button>
+          <button class="button" type="button" id="ensemble-drive">Yhdistä Drive</button>
+        </div>
+      </div>
+      <div id="ensemble-controls" class="ensemble-fields" hidden>
+        <label>Kutsulinkki<input id="ensemble-link" readonly></label>
+        <div class="ensemble-actions">
+          <button class="button" type="button" id="ensemble-copy">Kopioi kutsulinkki</button>
+          <button class="button" type="button" id="ensemble-song" hidden>Avaa session biisi</button>
+          <button class="button" type="button" id="ensemble-end">Poistu sessiosta</button>
+        </div>
+      </div>
+      <p id="ensemble-error" class="form-error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog id="library" aria-labelledby="library-title">
+    <div class="library-panel">
+      <div class="dialog-head"><h2 id="library-title">Biisikirjasto</h2><div class="header-actions"><button class="button small" id="new-song"><span data-icon="plus"></span>Tuo biisi</button><button type="button" class="icon-button" data-close="library" aria-label="Sulje" data-icon="close"></button></div></div>
+      <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="Hae biisiä…" aria-label="Hae biisiä"></label>
+      <p class="side-label" id="library-label">Demo</p>
+      <nav id="songs" aria-label="Biisit"></nav>
+      <div class="library-links" id="side-foot"></div>
+    </div>
+  </dialog>
+  <dialog id="track-editor" aria-labelledby="track-editor-title">
+    <form id="track-form">
+      <div class="dialog-head"><h2 id="track-editor-title">Lisää raita</h2><button type="button" class="icon-button" data-close="track-editor" aria-label="Sulje" data-icon="close"></button></div>
+      <label>Raidan nimi<input name="trackName" maxlength="90" required></label>
+      <label><span id="track-audio-label">Ääniraita</span><input name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.aif,.aiff,.opus"></label>
+      <label>MIDI-tiedosto (valinnainen)<input name="midi" type="file" accept=".mid,.midi,audio/midi,audio/x-midi"></label>
+      <p class="hint" id="midi-current" hidden></p>
+      <label class="inline-label" id="midi-remove" hidden><input name="removeMidi" type="checkbox"> Irrota nykyinen MIDI raidalta</label>
+      <fieldset class="choices"><legend>Kuvake</legend><div id="icon-choices"></div></fieldset>
+      <fieldset class="choices"><legend>Väri</legend><div id="color-choices"></div></fieldset>
+      <div id="track-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" class="button" data-close="track-editor">Peruuta</button><button type="submit" class="button primary" id="track-save">Tallenna</button></div>
+    </form>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <dialog id="chart-import-dialog" aria-labelledby="chart-import-title">
+    <form id="chart-import-form">
+      <div class="dialog-head"><h2 id="chart-import-title">Tuo sanat ja soinnut</h2><button type="button" class="icon-button" data-close="chart-import-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <label>Sanat ja soinnut<textarea id="chart-import-text" rows="12" maxlength="100000" spellcheck="false" required autofocus placeholder="# Säkeistö&#10;| [Am]Kun ilta | [F]saapuu |"></textarea></label>
+      <p class="hint">Liitä tai kirjoita koko biisi. Merkitse soinnut hakasulkeilla [Am], tahdit pystyviivalla | ja osion otsikot #-merkillä.</p>
+      <p id="chart-import-replace" class="hint">Tuonti korvaa tämän biisin nykyiset sanat ja soinnut.</p>
+      <div id="chart-import-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" class="button" data-close="chart-import-dialog">Peruuta</button><button type="submit" class="button primary" id="chart-import-save">Tuo</button></div>
+    </form>
+  </dialog>
+  <dialog id="editor">
+    <form id="editor-form">
+      <div class="dialog-head"><h2 id="editor-title">Muokkaa biisiä</h2><button type="button" class="icon-button" data-close="editor" aria-label="Sulje" data-icon="close"></button></div>
+      <label>Biisin nimi<input name="title" required maxlength="120"></label>
+      <div class="timing-fields">
+        <label>Tempo (BPM)<input name="bpm" type="number" min="20" max="400" step="any" required></label>
+        <label>Tahtilaji<input name="meter" pattern="[0-9]{1,2}/(1|2|4|8|16|32)" placeholder="4/4" required></label>
+        <label>BPM:n sykearvo<select name="unit"><option value="4">Neljäsosa ♩</option><option value="2">Puolinuotti</option><option value="8">Kahdeksasosa</option><option value="2.6666666666666665">Pisteellinen neljäsosa</option><option value="5.333333333333333">Pisteellinen kahdeksasosa</option></select></label>
+        <label>1. tahdin alku (s)<input name="offset" type="number" min="0" max="86400" step="any" required></label>
+      </div>
+      <div class="editor-tools"><button type="button" class="button small" id="editor-play">Toista / tauko</button><button type="button" class="button small" id="capture">Käytä toistokohtaa</button><button type="button" class="button small" id="chord">Lisää sointu</button><button type="button" class="button small" id="bar">Lisää tahtiviiva</button></div>
+      <label id="import-chart">Sanat ja soinnut<textarea name="chart" rows="9" maxlength="100000" spellcheck="false" placeholder="# Säkeistö&#10;[Am]Kun ilta | [F]saapuu"></textarea></label>
+      <p class="hint" id="import-hint">Liitä teksti Docsista. Erota tahdit merkillä |, kirjoita sointu muodossa [Am] ja aloita osan otsikko merkillä #.</p>
+      <div id="file-fields"><label>Ääniraidat<input name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.aif,.aiff,.opus" multiple></label><p class="hint">Valitse erilliset raidat, jotka alkavat samasta vientikohdasta. Tiedostonimistä tulee raitojen nimet.</p></div>
+      <div id="editor-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" class="button" data-close="editor">Peruuta</button><button type="submit" class="button primary" id="editor-submit">Tallenna</button></div>
+    </form>
+  </dialog>
+  <dialog id="chord-dialog" aria-labelledby="chord-title">
+    <form>
+      <h2 id="chord-title">Sointu</h2>
+      <label>Sointumerkintä<input name="chordName" placeholder="Am" required maxlength="24" autocomplete="off"></label>
+      <div class="dialog-actions">
+        <button class="button small" type="button" data-remove-chord>Poista sointu</button>
+        <button class="button small" type="button" data-cancel-chord>Peruuta</button>
+        <button class="button small primary" type="submit">Tallenna</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="drive-dialog" aria-labelledby="drive-title">
+    <div class="library-panel">
+      <div class="dialog-head"><h2 id="drive-title">Google Drive</h2><button type="button" class="icon-button" data-close="drive-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <p class="hint" id="drive-state"></p>
+      <div class="drive-actions"><button type="button" class="button primary" id="authorize">Yhdistä Google-tili</button><button type="button" class="button" id="pick-root">Valitse kansio</button><button type="button" class="button" id="make-root">Luo reenis-kansio</button><button type="button" class="button" id="allow-read">Ota käyttöön automaattinen kansioluku</button><button type="button" class="button" id="disconnect">Katkaise yhteys</button></div>
+      <p class="hint">Voit lisätä raidat, MIDI-tiedostot ja config.jsonin suoraan biisikansioon. Reenis käyttää sheet.reenis.json-tiedostoa tai tuo sanat tiedostosta sanat.md tai sanat.txt. Ensimmäinen tallennus reeniksessä luo oman sheetin. Rajatuilla oikeuksilla avaa uudet tiedostot Google-valitsimessa.</p>
+      <div id="drive-error" class="form-error" role="alert"></div>
+    </div>
+  </dialog>
+</body>
+</html>
