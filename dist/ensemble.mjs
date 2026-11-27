@@ -105,17 +105,13 @@ export function projectRoom(signal, time) {
 
 export class RoomClock {
   constructor() {
+    // Use the device's wall clock as the shared reference, but advance it
+    // monotonically. A polled Drive update includes write and delivery delay.
     this.origin = Date.now() - performance.now();
-    this.samples = [];
-  }
-
-  sample(sentAt, observedAt) {
-    this.samples.push(sentAt - observedAt);
-    if (this.samples.length > 12) this.samples.shift();
   }
 
   now() {
-    return performance.now() + (this.samples.length ? Math.max(...this.samples) : this.origin);
+    return performance.now() + this.origin;
   }
 }
 
@@ -209,10 +205,8 @@ export class DriveSession {
     const { received, ...signal } = await this.readFile();
     if (this.signal?.run === signal.run && signal.beacon <= this.signal.beacon) return;
     if (this.abort.signal.aborted) return;
-    if (this.signal && this.signal.run !== signal.run) this.clock.samples = [];
     this.signal = signal;
     this.lastUpdate = received;
-    this.clock.sample(signal.sentAt, received);
     this.onSignal(signal);
   }
 

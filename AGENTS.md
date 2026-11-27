@@ -11,7 +11,7 @@ Reenis on staattinen selainohjelma. `dist/` on käsin ylläpidetty lähdekoodi. 
 | `chart.mjs`, `chart-edit.mjs`, `chart-quick.mjs`, `lyric-layout.mjs`, `section-links.mjs` | Sointusivun jäsennys, koko sivun editori, pikamuokkaus, sanojen asettelu ja osioiden synkronointi |
 | `audio.mjs`, `stretch.mjs`, `practice.mjs` | Raidat, toisto, miksaus, tempon hidastus, playhead, silmukka ja sisäänlasku |
 | `midi.mjs`, `score.mjs` | MIDI:n luku ja SVG-nuottinäkymä |
-| `ensemble.mjs` | Yhteissoiton Drive-viestit, ohjaajan kellon arviointi ja osallistujien näkymän synkronointi |
+| `ensemble.mjs` | Yhteissoiton Drive-viestit, ajastettu aloitus ja osallistujien näkymän synkronointi |
 
 Käynnistä paikallinen HTTP-palvelin README:n mukaan. Aja `node --test tests/*.test.mjs` ja `node --check` muuttuneille moduuleille. Kokeile selaimessa demoa sekä toiminnon normaalia käyttöreittiä. Drive- ja MIDI-muutoksissa tarkista myös sivun päivitys ja saman kappaleen avaaminen uudelleen. Pidä sovellus lähtökohtaisesti staattisena.
 
@@ -32,7 +32,7 @@ Toiston paikat, silmukat ja kappaleen pituus lasketaan alkuperäisen äänen aja
 
 ## Yhteissoitto ja osoitteet
 
-Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa, arvioivat kellon eron ja päivittävät oman näkymän. Ääni kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.
+Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa ja laskevat playheadin aloitusajasta laitteen järjestelmäkellon perusteella. Ajan kulkua mitataan monotonisella kellolla. Drive-päivitysten vastaanottoaika kertoo yhteyden tuoreudesta. Ääni kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.
 
 Biisilinkki on `/<bändikansion-ID>/<biisin-nimi>`, mahdollisen GitHub Pages -repositorion polun alla. `?biisi=<biisikansion-ID>` toimii myös tunnistehaussa ja erottaa tarvittaessa samannimiset biisit. `#yhteissoitto=...` välittää sessiotiedoston tunnisteen ja `#nuotit` avaa nuottinäkymän. Säilytä julkaisupolun etuliite ja URL:n muut parametrit reittiä muuttaessa. `index.html` laskee suorien polkujen suhteellisten resurssien juuren ennen CSS:n ja moduulin latausta. GitHub Pages -työnkulku ei tarvitse ChatGPT Sites -projektin tunnistetta.
 
