@@ -108,6 +108,16 @@ export function checkSongFile(current, previous, name, writing = true) {
   if (current && current.version !== previous.version) throw changedFile(name);
 }
 
+export async function checkConfigFile(drive, current, previous, settings) {
+  checkFileIdentity(current, previous, SETTINGS, true);
+  if (!current) return;
+  const stored = await (await drive.media(current, undefined, true)).json();
+  const orderedJson = value => JSON.stringify(value, (_, entry) => object(entry)
+    ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]]))
+    : entry);
+  if (orderedJson(stored) !== orderedJson(settings)) throw changedFile(SETTINGS);
+}
+
 export async function checkSheetFile(drive, current, previous, chart) {
   checkFileIdentity(current, previous, SHEET, true);
   if (!current || (current.version && current.version === previous.version)) return;

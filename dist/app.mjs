@@ -10,12 +10,14 @@ import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterB
 import { fitLyricTracks } from './lyric-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
-  updateTrackSettings, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile, checkSongFile, checkSheetFile } from './song-files.mjs';
+  updateTrackSettings, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
+  checkSongFile, checkConfigFile, checkSheetFile } from './song-files.mjs';
 import { googleConfig } from './config.mjs';
 import { chordTransposer, transposeChart } from './transpose.mjs';
 
 const $ = id => document.getElementById(id);
 const player = new Player();
+const guestPlayer = new Player();
 const drive = new Drive();
 const editor = $('editor-form');
 const trackForm = $('track-form');
@@ -116,6 +118,8 @@ let roomBusy = false;
 let roomError = '';
 let roomOffline = false;
 let roomStarted = 0;
+let guestMutes = new Map();
+let guestAudio = null;
 let inviteId = null;
 let returnToRoom = false;
 let loopStart = null;
@@ -205,7 +209,7 @@ function renderRoom() {
     if ($('ensemble-link').value !== link) $('ensemble-link').value = link;
     const title = room.signal.song.title;
     $('ensemble-status').textContent = guest
-      ? (song.id === room.signal.song.id ? 'Mukana sessiossa · ' + title + '. Ääni kuuluu ohjaajan laitteelta.'
+      ? (song.id === room.signal.song.id ? 'Mukana sessiossa · ' + title + '. Voit avata haluamasi raidat omasta mikseristä.'
         : 'Avaa session biisi ”' + title + '”.')
       : 'Ohjaat sessiota · ' + title + '. Jaa kutsulinkki bändille. Toisto ajastetaan noin 6,5 sekunnin päähän.';
   } else {
@@ -243,6 +247,7 @@ function receiveRoom(signal) {
     notify('Ohjaaja lopetti yhteissoiton.');
     return;
   }
+  syncGuestAudio();
   if (signal.song.id !== song.id || loadJob) {
     renderRoom();
     return;
@@ -267,6 +272,7 @@ function roomConnectionError(error) {
   if (room.role === 'guest' && performance.now() - (room.lastUpdate ?? 0) > 15000) {
     if (!roomOffline) notify('Yhteissoiton yhteys Driveen katkesi.');
     roomOffline = true;
+    stopGuestAudio();
     updateTime(true);
   }
   renderRoom();
@@ -317,10 +323,10 @@ async function joinRoom(id) {
     await next.join(id);
     if (next.signal.command.mode === 'ended') throw new Error('Ohjaaja on lopettanut tämän session.');
     room = next;
+    setGuestTracks(player.tracks);
     next.onSignal = onSignal;
     inviteId = null;
     renderSong();
-    receiveRoom(next.signal);
   } catch (error) {
     next.close();
     roomError = friendlyError(error) + ' Kokeile valita sessiotiedosto Drivesta ja tarkista kansion jako.';
@@ -334,6 +340,12 @@ async function joinRoom(id) {
 function leaveRoom() {
   const current = room;
   if (!current) return;
+  if (current.role === 'guest') {
+    stopGuestAudio();
+    for (const [track, mute] of guestMutes) track.mute = mute;
+    guestMutes.clear();
+    guestPlayer.use([]);
+  }
   current.close();
   room = null;
   roomBusy = false;
@@ -450,6 +462,51 @@ function pauseLocal() {
   player.pause();
   cancelAnimationFrame(frame);
   updateTime();
+}
+
+function stopGuestAudio() {
+  guestAudio?.controller.abort();
+  guestAudio = null;
+  guestPlayer.pause();
+}
+
+function setGuestTracks(tracks) {
+  stopGuestAudio();
+  guestMutes = new Map(tracks.map(track => [track, track.mute]));
+  for (const track of tracks) track.mute = true;
+  guestPlayer.use(tracks);
+}
+
+function syncGuestAudio() {
+  if (room?.role !== 'guest') return;
+  const current = room;
+  const { command, run } = current.signal;
+  if (roomOffline || loadJob || current.signal.song.id !== song.id || command.mode !== 'play' ||
+      !guestPlayer.tracks.some(track => !track.mute) || !projectRoom(current.signal, current.clock.now()).playing) {
+    stopGuestAudio();
+    return;
+  }
+  const ctx = guestPlayer.ctx;
+  if (!ctx || ctx.state !== 'running') return;
+  const key = run + ':' + command.startAt;
+  if (guestAudio?.key === key) return;
+  stopGuestAudio();
+  const controller = new AbortController();
+  guestAudio = { key, controller };
+  void (async () => {
+    if (guestPlayer.rate !== command.rate) {
+      const buffers = await stretchTracks(ctx, guestPlayer.tracks, command.rate, controller.signal);
+      if (controller.signal.aborted) return;
+      guestPlayer.setRate(command.rate, buffers);
+    }
+    const now = current.clock.now();
+    if (!projectRoom(current.signal, now).playing) return;
+    guestPlayer.follow(command, ctx.currentTime + (command.startAt - now) / 1000);
+  })().catch(error => {
+    if (controller.signal.aborted) return;
+    stopGuestAudio();
+    notify('Yhteissoiton ääni ei käynnistynyt. ' + friendlyError(error));
+  });
 }
 
 async function publishRoomPause() {
@@ -874,6 +931,7 @@ function resetTrackPlayback(tracks) {
   selectedSection = null;
   $('speed').value = '1';
   player.use(tracks);
+  if (room?.role === 'guest') setGuestTracks(tracks);
 }
 
 async function changeTempo(rate) {
@@ -1243,6 +1301,8 @@ function canSaveTrack() {
 
 function renderTracks() {
   const performance = document.body.classList.contains('performance');
+  const guest = room?.role === 'guest';
+  const mixer = guest ? guestPlayer : player;
   const tracks = $('tracks');
   const floating = $('mute-tracks');
   tracks.replaceChildren();
@@ -1264,7 +1324,11 @@ function renderTracks() {
     mute.onclick = () => {
       track.mute = !track.mute;
       displayMute();
-      player.mix();
+      mixer.mix();
+      if (!guest) return;
+      if (track.mute) syncGuestAudio();
+      else void guestPlayer.context(player.context()).resume().then(syncGuestAudio,
+        error => notify('Yhteissoiton ääni ei käynnistynyt. ' + friendlyError(error)));
     };
     displayMute();
     if (performance) {
@@ -1287,7 +1351,7 @@ function renderTracks() {
     slider.oninput = () => {
       track.volume = Number(slider.value) / 100;
       slider.title = slider.value + ' %';
-      player.mix();
+      mixer.mix();
     };
     volume.append(slider);
     const edit = el('button', 'icon-button track-edit');
@@ -1425,6 +1489,7 @@ async function openSong(folder, promptIfMissing = true) {
   loadJob?.abort();
   const job = new AbortController();
   loadJob = job;
+  if (room?.role === 'guest') stopGuestAudio();
   const title = songTitle(folder.name);
   setSongLoadStatus('Ladataan biisiä ' + title + '…');
   player.pause();
@@ -1579,7 +1644,7 @@ async function saveBandTrack(details, audio, midi, track, removeMidi) {
   const audioOnly = track && audio && !midi && !removeMidi &&
     details.name === track.name && details.icon === trackAppearance(track, 0).icon &&
     details.color === (Object.hasOwn(trackColors, track.color) ? track.color : undefined);
-  if (!audioOnly) checkSongFile(configFile, songStorage.configFile, SETTINGS);
+  if (!audioOnly) await checkConfigFile(drive, configFile, songStorage.configFile, songStorage.settings);
   async function putPart(type, file, mimeType, name) {
     const existing = files.find(item => item.appProperties?.reenisDraft === trackDraft.id && item.appProperties?.reenisPart === type);
     if (existing) return existing;
@@ -1613,9 +1678,12 @@ async function saveBandTrack(details, audio, midi, track, removeMidi) {
 
   const tracks = updateTrackSettings(song.trackSettings, audioFile.name, updated);
   const settings = { ...songStorage.settings, tracks };
-  const lastConfig = audio || midi ? findSongFiles(await drive.children(song.folder)).configFile : configFile;
-  checkSongFile(lastConfig, configFile, SETTINGS);
-  songStorage.configFile = await saveNamedFile(drive, song.id, lastConfig, SETTINGS, jsonBlob(settings));
+  let currentConfig = configFile;
+  if (audio || midi) {
+    currentConfig = findSongFiles(await drive.children(song.folder)).configFile;
+    await checkConfigFile(drive, currentConfig, songStorage.configFile, songStorage.settings);
+  }
+  songStorage.configFile = await saveNamedFile(drive, song.id, currentConfig, SETTINGS, jsonBlob(settings));
   songStorage.settings = settings;
   song.trackSettings = tracks;
 
@@ -1777,9 +1845,9 @@ async function saveEdit(data, refresh = renderSong) {
     await checkSheetFile(drive, files.sheetFile, songStorage.sheetFile, song.chart);
     if (!files.sheetFile) checkSongFile(files.lyricsFile, songStorage.lyricsFile, files.lyricsFile?.name ?? 'Sanoitus', false);
   };
-  if (timingChanged) checkSongFile(configFile, songStorage.configFile, SETTINGS);
   if (saveChart) await checkChart({ sheetFile, lyricsFile });
   if (timingChanged) {
+    await checkConfigFile(drive, configFile, songStorage.configFile, songStorage.settings);
     const settings = { ...songStorage.settings, ...timing };
     songStorage.configFile = await saveNamedFile(drive, song.id, configFile, SETTINGS, jsonBlob(settings));
     songStorage.settings = settings;
@@ -2137,7 +2205,9 @@ $('speed').onchange = event => changeTempo(Number(event.target.value));
 $('seek').oninput = event => seek(Number(event.target.value));
 $('follow').onchange = () => updateTime(true);
 $('master').oninput = event => {
-  player.setMaster(Number(event.target.value) / 100);
+  const value = Number(event.target.value) / 100;
+  player.setMaster(value);
+  guestPlayer.setMaster(value);
   $('master-value').textContent = event.target.value + ' %';
 };
 $('capture').onclick = () => {
