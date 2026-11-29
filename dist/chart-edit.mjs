@@ -1,4 +1,5 @@
-import { parseChart, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming } from './chart.mjs';
+import { parseChart, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
+  maxSectionPasses, sectionPasses } from './chart.mjs';
 import { fitLyricTrack } from './lyric-layout.mjs';
 import { sectionRanges, linkedSections, sectionContent, insertSection, synchronizeSection,
   matchingSections, synchronizeSectionChords } from './section-links.mjs';
@@ -7,7 +8,8 @@ const blank = () => ({ text: '', chords: [] });
 
 export function chartDraft(source) {
   return parseChart(source).rows.map(row => 'heading' in row ? { heading: row.heading,
-    ...(row.tag ? { tag: row.tag } : {}), ...(row.link ? { link: row.link } : {}) } : {
+    ...(row.tag ? { tag: row.tag } : {}), ...(row.link ? { link: row.link } : {}),
+    ...(row.passes ? { passes: row.passes } : {}) } : {
     bars: row.bars.map(({ words, lyricTiming }) => {
       const bar = blank();
       if (lyricTiming) bar.lyricTiming = lyricTiming;
@@ -27,7 +29,9 @@ export function chartSource(rows, beats = 4) {
       const group = linkedSections(sections, row);
       const metadata = group ? '\n<!-- reenis:section ' + row.link.role + ':' + row.link.id + ' -->' : '';
       const tag = row.tag?.trim();
-      return '# ' + row.heading.trim() + metadata + (tag ? '\n<!-- reenis:tag ' + JSON.stringify(tag) + ' -->' : '');
+      const passes = sectionPasses(row.passes);
+      const repeat = passes > 1 ? '\n<!-- reenis:repeat ' + passes + ' -->' : '';
+      return '# ' + row.heading.trim() + metadata + (tag ? '\n<!-- reenis:tag ' + JSON.stringify(tag) + ' -->' : '') + repeat;
     }
     const timing = [];
     const bars = row.bars.map((bar, index) => {
@@ -262,10 +266,28 @@ export class ChartEditor {
           row.tag = tag.value;
           this.refreshSectionActions();
         };
+        const repeatLabel = document.createElement('label');
+        repeatLabel.className = 'edit-repeat';
+        const repeat = document.createElement('input');
+        repeat.type = 'number';
+        repeat.min = '1';
+        repeat.max = String(maxSectionPasses);
+        repeat.step = '1';
+        repeat.value = String(sectionPasses(row.passes));
+        repeat.title = 'Osion toistokerrat yhteensä';
+        repeat.setAttribute('aria-label', 'Osion toistokerrat yhteensä');
+        repeat.oninput = () => {
+          if (repeat.value && repeat.validity.valid) {
+            row.passes = repeat.valueAsNumber;
+            this.refreshSectionActions();
+          }
+        };
+        repeat.onchange = () => { repeat.value = String(sectionPasses(row.passes)); };
+        repeatLabel.append(document.createTextNode('Kertaus'), repeat);
         const others = this.control('Päivitä muut', 'button small', () => this.updateTaggedChords(row, false));
         const current = this.control('Päivitä tämä', 'button small', () => this.updateTaggedChords(row, true));
         others.title = 'Kopioi tämän osion soinnut muihin saman tunnisteen osioihin';
-        section.append(input, tag, others, current);
+        section.append(input, tag, repeatLabel, others, current);
         const group = linkedSections(sections, row);
         const controls = { others, current };
         if (group) {
@@ -312,7 +334,8 @@ export class ChartEditor {
 
   refreshSectionActions() {
     const sections = sectionRanges(this.rows);
-    const keys = new Map(sections.map(section => [section.heading, chartSource(sectionContent(this.rows, section), this.beats)]));
+    const keys = new Map(sections.map(section => [section.heading,
+      sectionPasses(section.heading.passes) + '\n' + chartSource(sectionContent(this.rows, section), this.beats)]));
     for (const picker of this.sectionPickers) {
       const seen = new Set();
       const sources = [];

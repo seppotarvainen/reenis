@@ -31,7 +31,7 @@ export function insertSection(rows, index, previous) {
     const group = linkedSections(sections, previous);
     const id = group?.original.heading.link.id ?? crypto.randomUUID();
     if (!group) previous.link = { id, role: 'original' };
-    heading = { heading: previous.heading, tag: previous.tag, link: { id, role: 'copy' } };
+    heading = { heading: previous.heading, tag: previous.tag, passes: previous.passes, link: { id, role: 'copy' } };
     body = structuredClone(sectionContent(rows, source));
   }
   rows.splice(index, 0, heading, ...body);
@@ -46,6 +46,7 @@ export function synchronizeSection(rows, heading, restore = false) {
   const body = sectionContent(rows, source);
   for (const section of group.members.toReversed()) {
     if (restore ? section.heading !== heading : section === source) continue;
+    section.heading.passes = source.heading.passes;
     rows.splice(section.index + 1, section.end - section.index - 1, ...structuredClone(body));
   }
   return true;

@@ -56,18 +56,45 @@ export function beatPulse(elapsedInBar, bpm) {
   return (1 - phase) ** 4.5 * (beat === 0 ? 1 : .66);
 }
 
-export function chartSections(rows) {
-  const sections = [];
-  let current;
-  let position = 0;
+export function chartTimeline(rows) {
+  let current = { row: -1, source: 0, length: 0, passes: 1 };
+  const groups = [current];
+  let written = 0;
   for (const [row, item] of rows.entries()) {
     if ('heading' in item) {
-      current = { row, heading: item.heading, start: position, end: position };
-      sections.push(current);
+      current = { row, heading: item.heading, source: written, length: 0, passes: item.passes ?? 1 };
+      groups.push(current);
     } else {
-      position += item.bars.length;
-      if (current) current.end = position;
+      current.length += item.bars.length;
+      written += item.bars.length;
     }
   }
-  return sections.filter(section => section.heading && section.end > section.start);
+  const ranges = groups.filter(group => group.length > 0);
+  const starts = [];
+  const repeatEnds = new Map();
+  let count = 0;
+  for (const range of ranges) {
+    range.start = count;
+    for (let bar = 0; bar < range.length; bar++) starts.push(count + bar);
+    count += range.length * range.passes;
+    range.end = count;
+    if (range.passes > 1) repeatEnds.set(range.source + range.length - 1, range.passes);
+  }
+  const sections = new Map(ranges.filter(range => range.heading).map(range => [range.row, range]));
+  return {
+    count, sections, starts, repeatEnds,
+    at(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= count) return null;
+      const range = ranges.find(section => index < section.end);
+      const elapsed = index - range.start;
+      const bar = elapsed % range.length;
+      const pass = Math.floor(elapsed / range.length) + 1;
+      return {
+        source: range.source + bar,
+        cue: range.passes > 1 && bar === range.length - 1
+          ? pass < range.passes ? ':|| ×' + (pass + 1) : '→'
+          : null
+      };
+    }
+  };
 }

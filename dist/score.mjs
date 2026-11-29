@@ -156,7 +156,7 @@ function measureCaption(bar, beats) {
   return caption;
 }
 
-export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = []) {
+export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [], repeatCues = []) {
   root.replaceChildren();
   const bars = [];
   const cell = 198;
@@ -191,6 +191,9 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
       const group = element('g', { class: 'score-bar', tabindex: 0, role: 'button', 'aria-label': 'Siirry tahtiin ' + (index + 1) });
       group.append(element('rect', { x, y: top + 14, width: cell, height: bottom - top - 27, rx: 6, class: 'score-highlight' }));
       group.append(element('text', { x: x + 7, y: 22, class: 'score-number' }, index + 1));
+      if (repeatCues[index]) group.append(element('text', {
+        x: x + cell - 8, y: 22, 'text-anchor': 'end', class: 'score-repeat'
+      }, repeatCues[index]));
       for (const [staffIndex, staff] of bounds.entries()) {
         const notes = entries.filter(note => note.staff === staffIndex);
         const chords = new Map();

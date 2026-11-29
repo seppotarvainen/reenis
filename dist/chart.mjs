@@ -1,4 +1,6 @@
 export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, chart: '' };
+export const maxSectionPasses = 99;
+export const sectionPasses = value => Number.isInteger(value) && value >= 2 && value <= maxSectionPasses ? value : 1;
 
 export function readSheet(value) {
   if (!value || typeof value.title !== 'string' || typeof value.chart !== 'string') {
@@ -25,6 +27,13 @@ export function parseChart(raw) {
   for (const input of raw.split(/\r?\n/)) {
     const line = input.trim();
     if (!line) continue;
+    const repeat = /^<!-- reenis:repeat (\d+) -->$/.exec(line);
+    if (repeat) {
+      const previous = rows.at(-1);
+      const passes = sectionPasses(Number(repeat[1]));
+      if (previous && 'heading' in previous && passes > 1) previous.passes = passes;
+      continue;
+    }
     const link = /^<!-- reenis:section (original|copy):([A-Za-z0-9-]+) -->$/.exec(line);
     if (link) {
       const previous = rows.at(-1);
@@ -236,7 +245,10 @@ function layoutBar(bar, beats) {
 
 export function docsHtml(sheet) {
   const rows = parseChart(sheet.chart).rows.map(row => {
-    if ('heading' in row) return '<h2>' + escape(row.heading) + '</h2>';
+    if ('heading' in row) {
+      const label = row.passes ? row.heading + ' ×' + row.passes : row.heading;
+      return '<h2>' + escape(label) + '</h2>';
+    }
     const columns = row.bars.map(bar => layoutBar(bar, meterBeats(sheet.meter)));
     return '<pre style="font-family:Courier New,monospace;font-size:11pt">' +
       escape(columns.map(bar => bar[0]).join('   ')) + '\n' +

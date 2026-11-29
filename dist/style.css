@@ -98,6 +98,12 @@ h1 { font-size: .97rem; line-height: 1.4; letter-spacing: .025em; font-weight: 8
 .measure { --measure-left: 6px; --measure-right: 5px; position: relative; text-align: left; display: flex; flex-wrap: wrap; align-content: center; align-items: end; gap: 0; min-width: 0; border: 1px solid transparent; border-right-color: var(--line); border-radius: 5px; padding: 5px var(--measure-right) 6px var(--measure-left); background: transparent; font-size: clamp(1rem, 1.55vw, 1.16rem); line-height: 1.25; overflow-wrap: break-word; white-space: pre-wrap; cursor: pointer; }
 .measure:hover { background: var(--raised); }
 .measure.active { background: #25312f; }
+.measure.repeat-end { padding-block-end: 1.35em; border-inline-end-color: var(--mint); }
+.measure-repeat {
+  position: absolute; inset-inline-end: var(--measure-right); inset-block-end: 3px;
+  color: var(--mint); font: 750 .78rem/1.15 ui-monospace, monospace; white-space: nowrap;
+}
+.performance .measure-repeat { font-size: clamp(.86rem, 1.65vw, 1.3rem); }
 .measure.active::after {
   content: "";
   position: absolute;
@@ -332,6 +338,7 @@ code { overflow-wrap: anywhere; }
 .score-bar:hover .score-highlight, .score-bar:focus-visible .score-highlight { fill: #90efbf15; }
 .score-bar.active .score-highlight { fill: #90efbf10; }
 .score-cursor { pointer-events: none; stroke: #bcffe2; stroke-width: calc(1.1px + var(--beat-pulse, 0) * .65px); opacity: calc(.47 + var(--beat-pulse, 0) * .34); filter: drop-shadow(0 0 3px #90efbfa0); }
+.score-repeat { fill: var(--mint); font: 750 12px ui-monospace, monospace; }
 @media (max-width: 530px) {
   .song-heading { flex-wrap: wrap; }
   .song-actions { flex-wrap: wrap; }
@@ -413,6 +420,8 @@ body.session-guest .player { grid-template-columns: auto minmax(0, 1fr); }
 .edit-section { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .edit-heading { color: var(--mint); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; max-width: 100%; }
 .edit-section-tag { width: 8rem; color: var(--ink); }
+.edit-repeat { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: .82rem; }
+.edit-repeat input { width: 3.45rem; padding: 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 
 #chord-dialog { max-width: 330px; }
 

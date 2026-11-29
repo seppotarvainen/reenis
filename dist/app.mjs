@@ -3,7 +3,7 @@ import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, SESSION_NAME, projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
-import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse, chartSections } from './practice.mjs';
+import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse, chartTimeline } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
 import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterBeats, chordBeat, timedBarGroups } from './chart.mjs';
@@ -96,8 +96,11 @@ let editMode = 'edit';
 let importDraft = null;
 let waitingRestore = null;
 let chart;
+let timeline = chartTimeline([]);
 let viewChord = symbol => symbol;
 let measures = [];
+let repeatCues = new Map();
+let activeRepeatCue = null;
 let barDuration = 0;
 let activeMeasure = null;
 let scoreTrack = null;
@@ -612,7 +615,8 @@ function updateTime(force = false) {
   $('seek').value = time;
   $('seek').setAttribute('aria-valuetext', fmt(time));
   const { index, progress } = chartPosition(time, song.offset, barDuration);
-  const measure = measures[index] ?? null;
+  const bar = timeline?.at(index);
+  const measure = measures[bar?.source] ?? null;
   if (measure !== activeMeasure || force) {
     activeMeasure?.classList.remove('active');
     activeMeasure?.removeAttribute('aria-current');
@@ -623,6 +627,10 @@ function updateTime(force = false) {
       if (!$('sheet').hidden && !quickForm && $('follow').checked) followElement($('sheet'), activeMeasure);
     }
   }
+  const repeatCue = repeatCues.get(bar?.source);
+  if (activeRepeatCue && activeRepeatCue !== repeatCue) activeRepeatCue.textContent = activeRepeatCue.dataset.defaultCue;
+  if (repeatCue && repeatCue.textContent !== bar.cue) repeatCue.textContent = bar.cue;
+  activeRepeatCue = repeatCue;
   const count = waiting ? null : guest ? guest.count : player.countBeat();
   const playing = guest?.playing ?? player.playing;
   const pulse = playing && !count && !waiting ? beatPulse(progress * barDuration, song.bpm).toFixed(3) : '0';
@@ -630,7 +638,7 @@ function updateTime(force = false) {
     activeMeasure.style.setProperty('--playhead', progress.toFixed(4));
     activeMeasure.style.setProperty('--beat-pulse', pulse);
   }
-  const bars = $('sheet').hidden ? scoreBars.length : chart.count;
+  const bars = $('sheet').hidden ? scoreBars.length : timeline.count;
   const status = waiting ? 'Yhteissoitto alkaa ' + Math.ceil(waiting / 1000) + ' s' :
     count ? 'Sisäänlasku ' + count.current + ' / ' + count.total :
     bars ? (index < 0 ? '—' : Math.min(index + 1, bars)) + ' / ' + bars + ' tahtia' : '';
@@ -685,10 +693,13 @@ function redrawScore() {
   const columns = width >= 865 ? 4 : width >= 600 ? 3 : width >= 390 ? 2 : 1;
   if (scoreColumns === columns) return;
   scoreColumns = columns;
-  const lyrics = $('score-text').checked ? chart.rows.flatMap(row => (row.bars ?? []).map(bar => ({
+  const written = $('score-text').checked ? chart.rows.flatMap(row => (row.bars ?? []).map(bar => ({
     ...bar, words: bar.words.map(word => ({ ...word, chord: viewChord(word.chord) }))
   }))) : [];
-  scoreBars = renderNotation($('score'), scoreData, song.meter, columns, seekBar, lyrics);
+  const positions = scoreData.map((_, index) => timeline.at(index));
+  const lyrics = written.length ? positions.map(bar => written[bar?.source]) : [];
+  scoreBars = renderNotation($('score'), scoreData, song.meter, columns, seekBar, lyrics,
+    positions.map(bar => bar?.cue));
   activeScoreBar = null;
   updateTime(true);
 }
@@ -970,15 +981,18 @@ async function changeTempo(rate) {
 function renderSheet(resetScroll = true) {
   closeQuickEdit();
   chart = parseChart(song.chart);
+  timeline = chartTimeline(chart.rows);
   const shift = viewShift();
   viewChord = chordTransposer(song.chart, shift, chordNotation);
   $('transpose').textContent = 'Transponoi' + (shift ? ' ' + (shift > 0 ? '+' : '') + shift : '');
   barDuration = barLength(song);
   measures = [];
   activeMeasure = null;
+  repeatCues = new Map();
+  activeRepeatCue = null;
   const columns = chartColumns(chart.rows);
   const beats = meterBeats(song.meter);
-  const sections = new Map(chartSections(chart.rows).map(section => [section.row, section]));
+  const { sections } = timeline;
   if (selectedSection !== null) {
     const section = sections.get(selectedSection);
     const range = section ? sectionLoop(section) : null;
@@ -1016,10 +1030,20 @@ function renderSheet(resetScroll = true) {
       button.dataset.measure = bar.index;
       button.dataset.beats = beats;
       measures.push(button);
-      const label = 'Tahti ' + (bar.index + 1);
+      const start = timeline.starts[bar.index];
+      const label = 'Tahti ' + (start + 1);
       button.setAttribute('role', 'group');
       button.setAttribute('aria-label', label);
-      const go = () => seekBar(bar.index);
+      const repeats = timeline.repeatEnds.get(bar.index);
+      if (repeats) {
+        const cue = el('span', 'measure-repeat', ':|| ×' + repeats);
+        cue.dataset.defaultCue = cue.textContent;
+        cue.title = 'Osio soitetaan yhteensä ' + repeats + ' kertaa';
+        button.classList.add('repeat-end');
+        button.append(cue);
+        repeatCues.set(bar.index, cue);
+      }
+      const go = () => seekBar(start);
       button.onclick = event => {
         if (event.target.closest('form')) return;
         clearTimeout(seekClick);
