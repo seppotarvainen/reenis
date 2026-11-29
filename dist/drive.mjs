@@ -5,7 +5,7 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 export const FOLDER = 'application/vnd.google-apps.folder';
 const DOC = 'application/vnd.google-apps.document';
 const authorizationKey = 'reenis.drive-session.v1';
-const fields = 'id,name,mimeType,parents,driveId,webViewLink,resourceKey,isAppAuthorized,version,modifiedTime,trashed,appProperties,capabilities(canAddChildren,canEdit)';
+const fields = 'id,name,mimeType,parents,driveId,webViewLink,resourceKey,isAppAuthorized,version,modifiedTime,trashed,appProperties,capabilities(canAddChildren,canEdit,canTrash)';
 
 function loadScript(url) {
   return new Promise((resolve, reject) => {
@@ -209,6 +209,12 @@ export class Drive {
     return (await this.request('/files/' + file, { fields, supportsAllDrives: true }, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appProperties })
     })).json();
+  }
+
+  async trash(file) {
+    await this.request('/files/' + file, { fields: 'id,trashed', supportsAllDrives: true }, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+    });
   }
 
   async upload(meta, blob, id, signal) {

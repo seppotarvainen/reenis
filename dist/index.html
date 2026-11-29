@@ -139,11 +139,11 @@
         <p>Tuplaklikkaa perusnäkymässä sanaa tai sointua pikamuokkausta varten. Sointuja voi vetää iskulta toiselle. <strong>Muokkaa</strong>-näkymässä voit vetää myös sanoja tai tavuviivalla erotettuja tavuja. Valitse useita sanoja Shift-klikkauksella. Tahtiviivan valikosta lisäät tai poistat tahteja.</p>
         <p>Biisin yläreunan <strong>Transponoi</strong> muuttaa oman näkymäsi sointuja. Siirto muistetaan biisikohtaisesti tässä selaimessa. Valitse, haluatko nähdä alennetun H:n muodossa B vai Bb. Muokkausnäkymän <strong>Transponoi sointusivua</strong> muuttaa jaettua sointusivua, kun tallennat sen. Äänitteet ja MIDI-nuotit säilyvät alkuperäisessä sävellajissa.</p>
         <p>Anna saman kaavan osioille yhteinen tunniste. <strong>Päivitä muut</strong> kopioi tämän osion soinnut muihin. <strong>Päivitä tämä</strong> kopioi ensimmäisestä toisesta saman tunnisteen osiosta. <strong>Tuo</strong> korvaa koko sointusivun ja <strong>Vie Google Docsiin</strong> tekee siitä jaettavan asiakirjan biisikansioon.</p>
-        <p>Mikserissä voit lisätä raidan tai avata raidan muokkauksen, jossa voit korvata äänitiedoston ja liittää MIDI-tiedoston.</p>
+        <p>Vaihda järjestystä vetämällä raitaa sen kahvasta. Raidan muokkauksessa on myös siirtopainikkeet, äänitiedoston vaihto, MIDI-liitos ja raidan poisto. Järjestys tallentuu biisin asetuksiin. Poisto siirtää äänitiedoston Driven roskakoriin.</p>
       </section>
       <section>
         <h3>Soittakaa yhdessä</h3>
-        <p>Ohjaaja avaa biisin, aloittaa session <strong>Yhteissoitto</strong>-valikosta ja jakaa kutsulinkin. Muut yhdistävät Driven, liittyvät ja avaavat session biisin. Ääni kuuluu ohjaajan laitteelta. Jokainen valitsee omalla laitteellaan sanat tai nuotit.</p>
+        <p>Ohjaaja avaa biisin, aloittaa session <strong>Yhteissoitto</strong>-valikosta ja jakaa kutsulinkin. Muut yhdistävät Driven, liittyvät ja avaavat session biisin. Osallistujalla kaikki raidat ovat aluksi mykistettyinä. Jokainen voi avata haluamansa raidat omasta mikseristä sekä valita sanat tai nuotit. Ohjaaja hallitsee yhteistä toistoa.</p>
       </section>
     </div>
   </dialog>
@@ -190,8 +190,13 @@
       <label class="inline-label" id="midi-remove" hidden><input name="removeMidi" type="checkbox"> Irrota nykyinen MIDI raidalta</label>
       <fieldset class="choices"><legend>Kuvake</legend><div id="icon-choices"></div></fieldset>
       <fieldset class="choices"><legend>Väri</legend><div id="color-choices"></div></fieldset>
+      <div class="track-order-actions" id="track-order-actions" hidden>
+        <button type="button" class="button small" id="track-move-up">Siirrä ylemmäs</button>
+        <button type="button" class="button small" id="track-move-down">Siirrä alemmas</button>
+        <span id="track-order-status" class="hint" role="status"></span>
+      </div>
       <div id="track-error" class="form-error" role="alert"></div>
-      <div class="dialog-actions"><button type="button" class="button" data-close="track-editor">Peruuta</button><button type="submit" class="button primary" id="track-save">Tallenna</button></div>
+      <div class="dialog-actions track-dialog-actions"><button type="button" class="button" id="track-remove" hidden>Poista raita</button><button type="button" class="button" data-close="track-editor">Peruuta</button><button type="submit" class="button primary" id="track-save">Tallenna</button></div>
     </form>
   </dialog>
   <div id="notice" class="notice" role="status" hidden></div>

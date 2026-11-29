@@ -16,9 +16,9 @@ export class Player {
     this.clicks = new Set();
   }
 
-  context() {
+  context(existing) {
     if (!this.ctx) {
-      this.ctx = new AudioContext();
+      this.ctx = existing ?? new AudioContext();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.volume;
       this.master.connect(this.ctx.destination);
@@ -35,6 +35,12 @@ export class Player {
     this.loop = null;
     this.playbackBuffers = tracks.map(track => track.buffer);
     this.duration = tracks.reduce((max, track) => Math.max(max, track.buffer.duration), 0);
+  }
+
+  reorderTracks(tracks) {
+    const buffers = new Map(this.tracks.map((track, index) => [track, this.playbackBuffers[index]]));
+    this.tracks = tracks;
+    this.playbackBuffers = tracks.map(track => buffers.get(track));
   }
 
   setMaster(value) {
@@ -97,25 +103,46 @@ export class Player {
     return { current: Math.min(beats, Math.floor(elapsed * this.rate / interval + 1e-9) + 1), total: beats };
   }
 
-  schedule(withCount = false, startAt) {
+  follow(command, startAt) {
+    this.pause();
+    this.position = command.position;
+    this.loop = command.loop;
+    this.countIn = command.count;
+    this.countBetween = command.between;
+    this.schedule(command.initial, startAt, true);
+  }
+
+  schedule(withCount = false, startAt, following = false) {
     this.playing = true;
-    const start = Math.max(startAt ?? 0, this.ctx.currentTime + .025);
+    this.following = following;
+    const start = following ? startAt : Math.max(startAt ?? 0, this.ctx.currentTime + .025);
     const settings = this.countIn;
     this.leadingCount = withCount && settings ? { start, settings } : null;
     this.startedAt = start + (this.leadingCount ? settings.duration / this.rate : 0);
-    if (this.leadingCount) this.scheduleClicks(start, settings);
+    if (this.leadingCount && !following) this.scheduleClicks(start, settings);
     if (this.loop && this.countBetween && settings) {
       const gap = settings.duration / this.rate;
       const audio = (this.loop.end - this.loop.start) / this.rate;
       const firstDuration = (this.loop.end - this.position) / this.rate;
       const first = this.startedAt + firstDuration;
       this.repeat = { first, next: first, gap, audio, cycle: gap + audio, settings };
-      this.playSegment(this.startedAt, this.position, false, firstDuration);
+      this.playFirstSegment(false, firstDuration);
       this.fillRepeatSchedule();
       this.repeatTimer = setInterval(() => this.fillRepeatSchedule(), 120);
     } else {
-      this.playSegment(this.startedAt, this.position, Boolean(this.loop));
+      this.playFirstSegment(Boolean(this.loop));
     }
+  }
+
+  playFirstSegment(looped, length) {
+    const when = this.following ? Math.max(this.startedAt, this.ctx.currentTime + .01) : this.startedAt;
+    const missed = when - this.startedAt;
+    if (length !== undefined && missed >= length) return;
+    let position = this.position + missed * this.rate;
+    if (looped && position >= this.loop.end) {
+      position = this.loop.start + (position - this.loop.end) % (this.loop.end - this.loop.start);
+    }
+    this.playSegment(when, position, looped, length === undefined ? undefined : length - missed);
   }
 
   fillRepeatSchedule() {
@@ -130,7 +157,7 @@ export class Player {
       const audioAt = countAt + repeat.gap;
       const when = Math.max(audioAt, now + .01);
       const missed = when - audioAt;
-      this.scheduleClicks(countAt, repeat.settings);
+      if (!this.following) this.scheduleClicks(countAt, repeat.settings);
       if (missed < repeat.audio) {
         this.playSegment(when, this.loop.start + missed * this.rate, false, repeat.audio - missed);
       }

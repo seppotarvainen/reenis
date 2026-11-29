@@ -10,7 +10,7 @@ import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterB
 import { fitLyricTracks } from './lyric-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
-  updateTrackSettings, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
+  updateTrackSettings, moveTrackOrder, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
   checkSongFile, checkConfigFile, checkSheetFile } from './song-files.mjs';
 import { googleConfig } from './config.mjs';
 import { chordTransposer, transposeChart } from './transpose.mjs';
@@ -132,6 +132,7 @@ let resumeAfterTempo = false;
 let trackBeingEdited = null;
 let trackDraft = null;
 let trackSaving = false;
+let draggedTrack = null;
 const canvasStyle = getComputedStyle(document.documentElement);
 const color = name => canvasStyle.getPropertyValue('--' + name).trim();
 const waveColors = Object.fromEntries([
@@ -217,9 +218,9 @@ function renderRoom() {
       ? 'Aloita sessio nykyiselle biisille jaetussa Drive-kansiossa tai liity kutsulinkillä.'
       : 'Yhdistä Google Drive, jotta voit aloittaa session tai liittyä kutsulinkillä.';
   }
-  $('library-button').disabled = savingQuick || room?.role === 'lead';
-  $('drive-button').disabled = savingQuick || Boolean(room);
-  $('ensemble-button').disabled = savingQuick;
+  $('library-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
+  $('drive-button').disabled = savingQuick || trackSaving || Boolean(room);
+  $('ensemble-button').disabled = savingQuick || trackSaving;
   $('edit').disabled = !canEditSong() || !canEditChart();
   $('chart-import').disabled = $('edit').disabled;
   $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
@@ -946,9 +947,10 @@ async function changeTempo(rate) {
   renderPracticeControls();
   updateTime();
   try {
-    const buffers = await stretchTracks(player.context(), player.tracks, rate, job.signal);
+    const tracks = player.tracks;
+    const buffers = await stretchTracks(player.context(), tracks, rate, job.signal);
     if (job.signal.aborted) return;
-    player.setRate(rate, buffers);
+    player.setRate(rate, player.tracks === tracks ? buffers : player.tracks.map(track => buffers[tracks.indexOf(track)]));
   } catch (error) {
     if (job.signal.aborted) return;
     $('speed').value = [...$('speed').options].find(option => Number(option.value) === player.rate).value;
@@ -1291,7 +1293,7 @@ function canEditChart() {
 }
 
 function canEditSong() {
-  return Boolean(song.id) && !loadJob && !room && !savingQuick && (song.id === 'demo' ||
+  return Boolean(song.id) && !loadJob && !room && !savingQuick && !trackSaving && (song.id === 'demo' ||
     canUseFile(songStorage?.configFile) || canEditChart());
 }
 
@@ -1308,6 +1310,7 @@ function renderTracks() {
   tracks.replaceChildren();
   floating.replaceChildren();
   const editable = canSaveTrack();
+  const reorderable = editable && player.tracks.length > 1;
   $('add-track').disabled = !editable || song.folder?.capabilities?.canAddChildren === false;
   if (!performance && !player.tracks.length) tracks.append(el('p', 'empty', 'Ei ladattuja ääniraitoja.'));
   player.tracks.forEach((track, i) => {
@@ -1361,9 +1364,105 @@ function renderTracks() {
     edit.disabled = !editable;
     edit.append(icon('edit'));
     edit.onclick = () => openTrackEditor(track);
-    row.append(mute, name, volume, edit);
+    row.append(mute, name, volume);
+    if (reorderable) attachTrackReorder(row, track, i);
+    row.append(edit);
     tracks.append(row);
   });
+}
+
+function attachTrackReorder(row, track, index) {
+  row.classList.add('reorderable');
+  const handle = el('button', 'icon-button track-reorder', '⠿');
+  handle.type = 'button';
+  handle.draggable = true;
+  handle.title = 'Vaihda järjestystä raahaamalla tai nuolinäppäimillä';
+  handle.setAttribute('aria-label', 'Siirrä raitaa ' + track.name);
+  handle.onclick = () => openTrackEditor(track, 'track-move-up');
+  handle.onkeydown = event => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    void reorderTrack(track, index + (event.key === 'ArrowUp' ? -1 : 1), true);
+  };
+  function clearDrop() {
+    row.classList.remove('drop-before', 'drop-after');
+  }
+  handle.ondragstart = event => {
+    if (trackSaving) return event.preventDefault();
+    draggedTrack = track;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', track.name);
+  };
+  handle.ondragend = () => {
+    draggedTrack = null;
+    for (const target of $('tracks').children) target.classList.remove('drop-before', 'drop-after');
+  };
+  const after = event => {
+    const rect = row.getBoundingClientRect();
+    return event.clientY >= rect.top + rect.height / 2;
+  };
+  row.ondragover = event => {
+    if (!draggedTrack || draggedTrack === track || trackSaving) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const insertAfter = after(event);
+    row.classList.toggle('drop-before', !insertAfter);
+    row.classList.toggle('drop-after', insertAfter);
+  };
+  row.ondragleave = event => {
+    if (!row.contains(event.relatedTarget)) clearDrop();
+  };
+  row.ondrop = event => {
+    clearDrop();
+    if (!draggedTrack || draggedTrack === track || trackSaving) return;
+    event.preventDefault();
+    const source = draggedTrack;
+    draggedTrack = null;
+    const destination = index + Number(after(event)) - Number(player.tracks.indexOf(source) < index);
+    void reorderTrack(source, destination);
+  };
+  row.append(handle);
+}
+
+async function reorderTrack(track, index, focusHandle = false) {
+  const source = player.tracks.indexOf(track);
+  if (!canSaveTrack() || busy || editingChart || trackSaving ||
+      source < 0 || index === source || index < 0 || index >= player.tracks.length) return;
+  const target = song;
+  const storage = songStorage;
+  const tracks = [...player.tracks];
+  tracks.splice(source, 1);
+  tracks.splice(index, 0, track);
+  trackSaving = true;
+  renderRoom();
+  try {
+    if (target.folder) {
+      const files = await drive.children(target.folder);
+      const { configFile } = findSongFiles(files);
+      await checkConfigFile(drive, configFile, storage.configFile, storage.settings);
+      const ids = tracks.map(item => item.id);
+      const existing = trackSources(files, {}, storage.settings.trackOrder).map(({ file }) => file.id);
+      if (ids.some(id => !existing.includes(id))) throw new Error('Biisin raidat ovat muuttuneet Drivessa. Avaa biisi uudelleen.');
+      const settings = { ...storage.settings, trackOrder: moveTrackOrder(existing, ids) };
+      storage.configFile = await saveNamedFile(drive, target.id, configFile, SETTINGS, jsonBlob(settings));
+      storage.settings = settings;
+    }
+    if (song !== target || loadJob) return;
+    player.reorderTracks(tracks);
+    renderTracks();
+    refreshScoreTracks();
+    if (focusHandle) $('tracks').children[index]?.querySelector('.track-reorder')?.focus();
+    if ($('track-editor').open) {
+      $('track-error').textContent = '';
+      renderTrackEditorOrder(track);
+    } else notify('Raitojen järjestys päivitettiin.');
+  } catch (error) {
+    if ($('track-editor').open) $('track-error').textContent = friendlyError(error);
+    else notify(friendlyError(error));
+  } finally {
+    trackSaving = false;
+    renderRoom();
+  }
 }
 
 function renderSong() {
@@ -1515,7 +1614,7 @@ async function openSong(folder, promptIfMissing = true) {
         .then(response => sheetFile ? response.json().then(readReenisChart) : response.text()) : ''
     ]);
     const data = readSongSettings(settings, title, chart);
-    const inputs = trackSources(files, data.trackSettings);
+    const inputs = trackSources(files, data.trackSettings, settings.trackOrder);
     const tracks = new Array(inputs.length);
     let next = 0;
     let completed = 0;
@@ -1595,8 +1694,16 @@ function mountTrackChoices() {
   }
 }
 
-function openTrackEditor(track = null) {
-  if (!canSaveTrack()) return;
+function renderTrackEditorOrder(track) {
+  const index = player.tracks.indexOf(track);
+  $('track-order-actions').hidden = index < 0 || player.tracks.length < 2;
+  $('track-move-up').disabled = index <= 0;
+  $('track-move-down').disabled = index < 0 || index === player.tracks.length - 1;
+  $('track-order-status').textContent = index < 0 ? '' : (index + 1) + ' / ' + player.tracks.length;
+}
+
+function openTrackEditor(track = null, focus = null) {
+  if (!canSaveTrack() || trackSaving) return;
   trackBeingEdited = track;
   trackDraft = null;
   trackForm.reset();
@@ -1611,7 +1718,10 @@ function openTrackEditor(track = null) {
   $('midi-remove').hidden = !attached;
   $('track-error').textContent = '';
   $('track-editor-title').textContent = track ? 'Muokkaa raitaa' : 'Lisää raita';
+  $('track-remove').hidden = !track;
+  renderTrackEditorOrder(track);
   $('track-editor').showModal();
+  if (focus) $(focus).focus();
 }
 
 async function saveBandTrack(details, audio, midi, track, removeMidi) {
@@ -1695,6 +1805,43 @@ async function saveBandTrack(details, audio, midi, track, removeMidi) {
   return { ...metadata, id: audioFile.id, buffer };
 }
 
+async function removeBandTrack(track) {
+  if (song.id === 'demo') return '';
+  const files = await drive.children(song.folder);
+  const { configFile } = findSongFiles(files);
+  await checkConfigFile(drive, configFile, songStorage.configFile, songStorage.settings);
+  const audio = files.find(file => file.id === track.id) ?? await drive.get(track.id);
+  if (!audio.parents?.includes(song.id) || audio.name !== track.fileName || !isAudio(audio)) {
+    throw new Error('Äänitiedosto on siirretty tai nimetty uudelleen Drivessa. Avaa biisi uudelleen.');
+  }
+  if (!audio.trashed) {
+    if (audio.capabilities?.canTrash === false || audio.isAppAuthorized === false) {
+      throw new Error('Sinulla ei ole oikeutta siirtää äänitiedostoa roskakoriin. Tarkista sen Drive-oikeudet.');
+    }
+    await drive.trash(track.id);
+  }
+  if (!configFile) return '';
+  const settings = { ...songStorage.settings };
+  const key = nameKey(track.fileName);
+  const sharesSettings = files.some(file => file.id !== audio.id && isAudio(file) && nameKey(file.name) === key);
+  const tracks = Object.entries(song.trackSettings);
+  const remaining = sharesSettings ? tracks : tracks.filter(([name]) => nameKey(name) !== key);
+  const ordered = Array.isArray(settings.trackOrder) && settings.trackOrder.includes(track.id);
+  if (!ordered && remaining.length === tracks.length) return '';
+  if (ordered) settings.trackOrder = settings.trackOrder.filter(id => id !== track.id);
+  if (remaining.length < tracks.length) settings.tracks = Object.fromEntries(remaining);
+  try {
+    const latest = findSongFiles(await drive.children(song.folder)).configFile;
+    await checkConfigFile(drive, latest, songStorage.configFile, songStorage.settings);
+    songStorage.configFile = await saveNamedFile(drive, song.id, latest, SETTINGS, jsonBlob(settings));
+    songStorage.settings = settings;
+    song.trackSettings = settings.tracks ?? {};
+    return '';
+  } catch (error) {
+    return 'Äänitiedosto siirrettiin roskakoriin. Raita-asetusten poisto epäonnistui. ' + friendlyError(error);
+  }
+}
+
 function reloadTracks(tracks, restartAtEnd = false) {
   const rate = Number($('speed').value);
   const wasPlaying = player.playing;
@@ -1705,11 +1852,19 @@ function reloadTracks(tracks, restartAtEnd = false) {
   resumeAfterTempo = wasPlaying || resumeAfterTempo;
   cancelAnimationFrame(frame);
   player.use(tracks);
+  if (loopEnd !== null) loopEnd = Math.min(loopEnd, player.duration);
+  if (!loopRange(loopStart, loopEnd, player.duration)) {
+    loopStart = loopEnd = selectedSection = null;
+  }
   if (!restartAtEnd || !wasNearEnd) player.seek(position);
   player.setLoop(loopRange(loopStart, loopEnd, player.duration));
   waveform = peaksFor(tracks, player.duration);
+  if (!player.duration) {
+    resumeAfterTempo = false;
+    $('speed').value = '1';
+  }
   renderSong();
-  if (rate !== 1) void changeTempo(rate);
+  if (rate !== 1 && player.duration) void changeTempo(rate);
   else if (resumeAfterTempo) {
     resumeAfterTempo = false;
     void togglePlay(false);
@@ -1982,6 +2137,33 @@ document.querySelectorAll('[data-close]').forEach(button => {
 });
 $('editor').addEventListener('cancel', event => { if (busy) event.preventDefault(); });
 $('track-editor').addEventListener('cancel', event => { if (trackSaving) event.preventDefault(); });
+for (const [id, step] of [['track-move-up', -1], ['track-move-down', 1]]) {
+  $(id).onclick = () => void reorderTrack(trackBeingEdited, player.tracks.indexOf(trackBeingEdited) + step);
+}
+$('track-remove').onclick = async () => {
+  const track = trackBeingEdited;
+  if (!track || !canSaveTrack() || trackSaving) return;
+  const message = song.folder
+    ? 'Poistetaanko raita ”' + track.name + '” kaikilta? Äänitiedosto siirretään Driven roskakoriin.'
+    : 'Poistetaanko raita ”' + track.name + '” demosta?';
+  if (!confirm(message)) return;
+  trackSaving = true;
+  $('track-save').disabled = $('track-remove').disabled = true;
+  $('track-error').textContent = '';
+  renderRoom();
+  try {
+    const warning = await removeBandTrack(track);
+    reloadTracks(player.tracks.filter(item => item !== track));
+    $('track-editor').close();
+    notify(warning || 'Raita poistettiin.');
+  } catch (error) {
+    $('track-error').textContent = friendlyError(error);
+  } finally {
+    trackSaving = false;
+    $('track-save').disabled = $('track-remove').disabled = false;
+    renderRoom();
+  }
+};
 mountTrackChoices();
 trackForm.elements.audio.onchange = () => {
   const file = trackForm.elements.audio.files[0];
@@ -2019,6 +2201,7 @@ trackForm.onsubmit = async event => {
   finally {
     trackSaving = false;
     $('track-save').disabled = false;
+    renderRoom();
   }
 };
 $('ensemble-button').onclick = showEnsemble;

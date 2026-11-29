@@ -43,10 +43,16 @@ export function readSongSettings(raw, title, chart) {
   return { ...readSheet({ title, chart, bpm, meter, unit, offset }), trackSettings: raw.tracks ?? {} };
 }
 
-export function trackSources(files, settings) {
+export function trackSources(files, settings, order) {
   const byFilename = new Map(Object.entries(settings).map(([key, value]) => [nameKey(key), value]));
   const midi = files.filter(file => /\.midi?$/i.test(file.name));
-  return files.filter(isAudio).map(file => {
+  const audio = files.filter(isAudio);
+  if (Array.isArray(order)) {
+    const positions = new Map(order.map((id, index) => [id, index]));
+    const position = file => positions.get(file.id) ?? order.length;
+    audio.sort((a, b) => position(a) - position(b));
+  }
+  return audio.map(file => {
     const track = byFilename.get(nameKey(file.name));
     const options = object(track) ? track : {};
     const target = options.midi === null ? [] : midi.filter(candidate => typeof options.midi === 'string'
@@ -58,6 +64,12 @@ export function trackSources(files, settings) {
       midiId: matched?.id, midiName: matched?.name, fileName: file.name
     }, midiIssue: target.length > 1 || (typeof options.midi === 'string' && !matched) };
   });
+}
+
+export function moveTrackOrder(previous, visible) {
+  const ids = new Set(visible);
+  let index = 0;
+  return previous.map(id => ids.has(id) ? visible[index++] : id);
 }
 
 export function updateTrackSettings(settings, file, changes) {

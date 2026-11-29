@@ -19,6 +19,7 @@ Käynnistä paikallinen HTTP-palvelin README:n mukaan. Aja `node --test tests/*.
 
 - Bändin pääkansion suorissa alikansioissa ovat biisit. Kansion nimestä muodostuu biisin nimi korvaamalla alaviivat välilyönneillä. Äänitiedostot ovat erillisiä raitoja. Saman tiedostonimivarren `.mid` tai `.midi` liittyy raitaan automaattisesti. `config.json` voi ohittaa MIDI-kytkennän.
 - `config.json` sisältää valinnaiset `bpm`, `meter`, `unit` ja `offset` sekä `tracks`-olion. `tracks` käyttää äänitiedoston nimeä avaimena ja tukee kenttiä `name`, `icon`, `color` ja `midi`. MIDI-arvo `null` estää automaattisen kytkennän.
+- Valinnainen `trackOrder` on äänitiedostojen Drive-tunnisteiden taulukko. Listalta puuttuvat raidat näkyvät lopussa. Raidan poisto siirtää äänitiedoston roskakoriin ja poistaa sen järjestys- ja raita-asetukset. MIDI-tiedosto säilyy erillisenä tiedostona.
 - Sointusivun lukujärjestys on `sheet.reenis.json`, `sanat.md`, `sanat.txt`. Varsinainen tallennus käyttää JSON-muotoa `{ "version": 1, "chart": "..." }`. Tekstitiedostot toimivat lähtöaineistona ensimmäiseen tallennukseen asti. Säilytä tallennuksessa tiedostotunnisteen ja version tarkistus. Jos sheetin versionumero poikkeaa, tarkista tallennettu sisältö ennen kirjoitusta.
 - OAuthin `drive.file` on perustila. Picker valtuuttaa valitut tiedostot. Automaattinen kansioluku pyytää lisäksi `drive.readonly`-laajuuden. Käyttöoikeustunnus säilyy saman välilehden `sessionStorage`ssa voimassaoloaikansa ja valittu Drive-kansio tallentuu `localStorage`en. Julkaisuun valmistellut Google-asetukset luetaan `config.mjs`:stä.
 
@@ -34,7 +35,7 @@ Toiston paikat, silmukat ja kappaleen pituus lasketaan alkuperäisen äänen aja
 
 ## Yhteissoitto ja osoitteet
 
-Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa ja laskevat playheadin aloitusajasta laitteen järjestelmäkellon perusteella. Ajan kulkua mitataan monotonisella kellolla. Drive-päivitysten vastaanottoaika kertoo yhteyden tuoreudesta. Ääni kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.
+Pääkansiossa on yksi yhteinen `_reenis/sessiot/sessio.json`. Ohjaaja kirjoittaa siihen tilan ja tulevan aloitusajan. Osallistujat pollaavat tiedostoa ja laskevat playheadin ja äänen toistokohdan aloitusajasta laitteen järjestelmäkellon perusteella. Ajan kulkua mitataan monotonisella kellolla. Drive-päivitysten vastaanottoaika kertoo yhteyden tuoreudesta. Osallistujan raidat mykistetään liittyessä, ja oman mikserin muutokset kuuluvat vain omalla laitteella. Erillinen osallistujan `Player` seuraa ohjaajan toistoa, tempoa ja silmukan ajastusta. Sisäänlaskun klikki kuuluu ohjaajan laitteelta. Sessio ja biisi noudattavat Drive-oikeuksia.
 
 Biisilinkki on `/<bändikansion-ID>/<biisin-nimi>`, mahdollisen GitHub Pages -repositorion polun alla. `?biisi=<biisikansion-ID>` toimii myös tunnistehaussa ja erottaa tarvittaessa samannimiset biisit. `#yhteissoitto=...` välittää sessiotiedoston tunnisteen ja `#nuotit` avaa nuottinäkymän. Säilytä julkaisupolun etuliite ja URL:n muut parametrit reittiä muuttaessa. `index.html` laskee suorien polkujen suhteellisten resurssien juuren ennen CSS:n ja moduulin latausta. GitHub Pages -työnkulku ei tarvitse ChatGPT Sites -projektin tunnistetta.
 
