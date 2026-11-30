@@ -75,9 +75,11 @@ export function synchronizeSectionChords(rows, heading, beats, target) {
   for (const section of matchingSections(sections, heading)) {
     if (target && section.heading !== target) continue;
     const targetBars = sectionContent(rows, section).flatMap(row => row.bars);
-    const sharedCount = Math.min(targetBars.length, progressions.length);
-    if (!sharedCount) continue;
-    for (let i = 0; i < sharedCount; i++) targetBars[i].chords = structuredClone(progressions[i]);
+    const count = target ? targetBars.length : Math.min(targetBars.length, progressions.length);
+    if (!count) continue;
+    for (let i = 0; i < count; i++) {
+      targetBars[i].chords = structuredClone(progressions[i % progressions.length]);
+    }
     updated++;
   }
   return updated;
