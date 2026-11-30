@@ -78,7 +78,7 @@ export function chartTimeline(rows) {
     for (let bar = 0; bar < range.length; bar++) starts.push(count + bar);
     count += range.length * range.passes;
     range.end = count;
-    if (range.passes > 1) repeatEnds.set(range.source + range.length - 1, range.passes);
+    if (range.passes > 1) repeatEnds.set(range.source + range.length - 1, range);
   }
   const sections = new Map(ranges.filter(range => range.heading).map(range => [range.row, range]));
   return {
@@ -88,13 +88,18 @@ export function chartTimeline(rows) {
       const range = ranges.find(section => index < section.end);
       const elapsed = index - range.start;
       const bar = elapsed % range.length;
-      const pass = Math.floor(elapsed / range.length) + 1;
       return {
         source: range.source + bar,
         cue: range.passes > 1 && bar === range.length - 1
-          ? pass < range.passes ? ':|| ×' + (pass + 1) : '→'
+          ? sectionRepeatCue(range, index)
           : null
       };
     }
   };
+}
+
+export function sectionRepeatCue(section, index) {
+  const completed = index === null ? 0 : Math.max(0, Math.floor((index - section.start) / section.length));
+  const remaining = section.passes - completed;
+  return remaining > 1 ? ':|| ×' + remaining : '→';
 }

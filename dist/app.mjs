@@ -3,7 +3,8 @@ import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, SESSION_NAME, projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
-import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse, chartTimeline } from './practice.mjs';
+import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse,
+  chartTimeline, sectionRepeatCue } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
 import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterBeats, chordBeat, timedBarGroups } from './chart.mjs';
@@ -100,7 +101,7 @@ let timeline = chartTimeline([]);
 let viewChord = symbol => symbol;
 let measures = [];
 let repeatCues = new Map();
-let activeRepeatCue = null;
+let repeatPosition = null;
 let barDuration = 0;
 let activeMeasure = null;
 let scoreTrack = null;
@@ -463,6 +464,9 @@ async function openRoomSong() {
 }
 
 function pauseLocal() {
+  if (player.playing && !player.countBeat()) {
+    updateRepeatCues(chartPosition(player.now(), song.offset, barDuration).index);
+  }
   player.pause();
   cancelAnimationFrame(frame);
   updateTime();
@@ -601,7 +605,16 @@ function draw() {
   }
 }
 
-function updateTime(force = false) {
+function updateRepeatCues(index) {
+  if (repeatPosition === index) return;
+  repeatPosition = index;
+  for (const [section, marker] of repeatCues) {
+    const text = sectionRepeatCue(section, index);
+    if (marker.textContent !== text) marker.textContent = text;
+  }
+}
+
+function updateTime(force = false, updateRepeats = true) {
   const guest = guestView();
   const time = guest?.time ?? player.now();
   if (player.playing && time >= player.duration) {
@@ -627,12 +640,9 @@ function updateTime(force = false) {
       if (!$('sheet').hidden && !quickForm && $('follow').checked) followElement($('sheet'), activeMeasure);
     }
   }
-  const repeatCue = repeatCues.get(bar?.source);
-  if (activeRepeatCue && activeRepeatCue !== repeatCue) activeRepeatCue.textContent = activeRepeatCue.dataset.defaultCue;
-  if (repeatCue && repeatCue.textContent !== bar.cue) repeatCue.textContent = bar.cue;
-  activeRepeatCue = repeatCue;
   const count = waiting ? null : guest ? guest.count : player.countBeat();
   const playing = guest?.playing ?? player.playing;
+  if (updateRepeats && playing && !count && !waiting) updateRepeatCues(index);
   const pulse = playing && !count && !waiting ? beatPulse(progress * barDuration, song.bpm).toFixed(3) : '0';
   if (activeMeasure) {
     activeMeasure.style.setProperty('--playhead', progress.toFixed(4));
@@ -819,7 +829,8 @@ function seek(time, bar = null) {
   } else {
     player.seek(time);
   }
-  updateTime();
+  updateRepeatCues(null);
+  updateTime(false, false);
 }
 
 function setPerformance(active) {
@@ -889,10 +900,13 @@ function setPracticeLoop(start, end, range, section = null, position) {
   loopStart = start;
   loopEnd = end;
   selectedSection = section;
-  if (position !== undefined) selectedBar = null;
+  if (position !== undefined) {
+    selectedBar = null;
+    updateRepeatCues(null);
+  }
   player.setLoop(range, position);
   renderPracticeControls();
-  updateTime(true);
+  updateTime(true, position === undefined);
 }
 
 function sectionLoop(section) {
@@ -941,6 +955,7 @@ function resetTrackPlayback(tracks) {
   loopEnd = null;
   selectedBar = null;
   selectedSection = null;
+  repeatPosition = null;
   $('speed').value = '1';
   player.use(tracks);
   if (room?.role === 'guest') setGuestTracks(tracks);
@@ -989,7 +1004,6 @@ function renderSheet(resetScroll = true) {
   measures = [];
   activeMeasure = null;
   repeatCues = new Map();
-  activeRepeatCue = null;
   const columns = chartColumns(chart.rows);
   const beats = meterBeats(song.meter);
   const { sections } = timeline;
@@ -1034,14 +1048,13 @@ function renderSheet(resetScroll = true) {
       const label = 'Tahti ' + (start + 1);
       button.setAttribute('role', 'group');
       button.setAttribute('aria-label', label);
-      const repeats = timeline.repeatEnds.get(bar.index);
-      if (repeats) {
-        const cue = el('span', 'measure-repeat', ':|| ×' + repeats);
-        cue.dataset.defaultCue = cue.textContent;
-        cue.title = 'Osio soitetaan yhteensä ' + repeats + ' kertaa';
+      const repeat = timeline.repeatEnds.get(bar.index);
+      if (repeat) {
+        const cue = el('span', 'measure-repeat', sectionRepeatCue(repeat, repeatPosition));
+        cue.title = 'Osio soitetaan yhteensä ' + repeat.passes + ' kertaa';
         button.classList.add('repeat-end');
         button.append(cue);
-        repeatCues.set(bar.index, cue);
+        repeatCues.set(repeat, cue);
       }
       const go = () => seekBar(start);
       button.onclick = event => {
