@@ -295,6 +295,9 @@ export class ChartEditor {
           section.append(apply, restore);
           Object.assign(controls, { apply, restore });
         }
+        const remove = this.control('Poista osio', 'button small edit-delete-section', () => this.removeSection(row));
+        remove.setAttribute('aria-label', 'Poista tämä osio');
+        section.append(remove);
         this.sectionControls.set(row, controls);
         this.root.append(section);
         row.input = input;
@@ -399,6 +402,22 @@ export class ChartEditor {
     row.bars.splice(index, 0, bar);
     this.render();
     this.focusBar(bar);
+  }
+
+  removeSection(heading) {
+    const sections = sectionRanges(this.rows);
+    const index = sections.findIndex(section => section.heading === heading);
+    if (index < 0) return;
+    const section = sections[index];
+    const bars = sectionContent(this.rows, section).flatMap(row => row.bars);
+    if (bars.some(bar => bar.text.trim() || bar.chords.length) &&
+        !confirm('Poistetaanko osio ”' + (heading.heading.trim() || 'Nimetön osio') + '” tahteineen?')) return;
+    const neighbour = sections[index + 1] ?? sections[index - 1];
+    this.rows.splice(section.index, section.end - section.index);
+    this.lyricSelection = null;
+    this.render();
+    if (neighbour) neighbour.heading.input.focus();
+    else this.sectionPickers.at(-1)?.select.focus();
   }
 
   removeBar(row, bar) {

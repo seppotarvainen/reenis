@@ -1121,7 +1121,7 @@ function renderSheet(resetScroll = true) {
             track.append(chord);
           }
           button.append(track);
-        }
+        } else if (!instrumental) button.classList.add('measure-no-chords');
         button.ondblclick = event => {
           if (!event.target.closest('.chord[data-chord]')) editLyrics();
         };

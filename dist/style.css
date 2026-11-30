@@ -95,7 +95,8 @@ h1 { font-size: .97rem; line-height: 1.4; letter-spacing: .025em; font-weight: 8
 .section-loop[aria-pressed="true"], .section-loop[aria-pressed="true"]:hover { border-color: #5a8578; color: var(--mint); background: #273834; }
 .chart-section:first-child { margin-top: 3px; }
 .chart-line { display: grid; grid-template-columns: repeat(var(--chart-columns, 2), minmax(0, 1fr)); gap: 4px; margin-bottom: 4px; }
-.measure { --measure-left: 6px; --measure-right: 5px; position: relative; text-align: left; display: flex; flex-wrap: wrap; align-content: center; align-items: end; gap: 0; min-width: 0; border: 1px solid transparent; border-right-color: var(--line); border-radius: 5px; padding: 5px var(--measure-right) 6px var(--measure-left); background: transparent; font-size: clamp(1rem, 1.55vw, 1.16rem); line-height: 1.25; overflow-wrap: break-word; white-space: pre-wrap; cursor: pointer; }
+.measure { --measure-left: 6px; --measure-right: 5px; --measure-chord-size: .83rem; position: relative; text-align: left; display: flex; flex-wrap: wrap; align-content: start; align-items: end; gap: 0; min-width: 0; border: 1px solid transparent; border-right-color: var(--line); border-radius: 5px; padding: 5px var(--measure-right) 6px var(--measure-left); background: transparent; font-size: clamp(1rem, 1.55vw, 1.16rem); line-height: 1.25; overflow-wrap: break-word; white-space: pre-wrap; cursor: pointer; }
+.measure.measure-no-chords { padding-block-start: calc(5px + 1.25 * var(--measure-chord-size)); }
 .measure:hover { background: var(--raised); }
 .measure.active { background: #25312f; }
 .measure.repeat-end { padding-block-end: 1.35em; border-inline-end-color: var(--mint); }
@@ -120,7 +121,7 @@ h1 { font-size: .97rem; line-height: 1.4; letter-spacing: .025em; font-weight: 8
 }
 .measure-word { display: inline-flex; align-items: end; max-width: 100%; }
 .chord-word { display: inline-flex; flex-direction: column; min-width: 0; max-width: 100%; }
-.chord { min-height: 1.25em; color: var(--pink); font: 750 .83rem/1.25 ui-monospace, monospace; white-space: pre-wrap; }
+.chord { min-height: 1.25em; color: var(--pink); font: 750 var(--measure-chord-size, .83rem)/1.25 ui-monospace, monospace; white-space: pre-wrap; }
 .lyric { min-height: 1.26em; white-space: break-spaces; }
 .measure-beat-chords { flex: 0 0 100%; display: grid; grid-template-columns: repeat(var(--beat-slots), minmax(0, 1fr)); }
 .measure-beat-chords .chord { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -218,8 +219,7 @@ body.performance { --topbar-height: 0px; }
 .floating-mutes .track-mute { flex: 0 0 auto; }
 .performance main { width: 100%; max-width: 90rem; }
 .performance .sheet { padding-inline: clamp(8px, 3vw, 48px); }
-.performance .measure { font-size: clamp(1.32rem, 3.4vw, 2.3rem); }
-.performance .chord { font-size: .67em; }
+.performance .measure { --measure-chord-size: .67em; font-size: clamp(1.32rem, 3.4vw, 2.3rem); }
 .performance #performance { color: var(--mint); }
 .library-panel { display: grid; gap: 12px; padding: 17px; }
 .search { display: flex; align-items: center; gap: 7px; padding-left: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
@@ -425,7 +425,7 @@ body.session-guest .player { grid-template-columns: auto minmax(0, 1fr); }
 .edit-barline.open .edit-barline-toggle { background: #90efbf24; }
 .edit-barline-menu { position: absolute; top: 0; left: 100%; display: grid; width: max-content; gap: 3px; padding: 3px; border-radius: 6px; background: var(--surface); box-shadow: 0 3px 12px #0007; }
 .edit-barline-menu button { justify-content: flex-start; }
-.edit-barline-menu .edit-delete-bar { color: var(--pink); }
+.edit-delete-bar, .edit-delete-section { color: var(--pink); }
 .chord-drop-marker { position: absolute; top: 2px; bottom: 2px; width: 2px; z-index: 5; pointer-events: none; background: #cbf8e5a0; border-radius: 999px; box-shadow: 0 0 7px 2px #a8edd568; }
 .edit-section { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .edit-heading { color: var(--mint); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; max-width: 100%; }
