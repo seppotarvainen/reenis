@@ -1,4 +1,4 @@
-import { parseChart, chartDisplayRows, normalizeBarsPerRow, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
+import { parseChart, chartDisplayRows, chartDisplayColumns, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
   maxSectionPasses, sectionPasses } from './chart.mjs';
 import { fitLyricTrack } from './lyric-layout.mjs';
 import { sectionRanges, linkedSections, sectionContent, insertSection, synchronizeSection,
@@ -189,7 +189,7 @@ export class ChartEditor {
   open(source, meter = '4/4', barsPerRow) {
     this.lyricSelection = null;
     this.beats = meterBeats(meter);
-    this.columns = normalizeBarsPerRow(barsPerRow);
+    this.barsPerRow = barsPerRow;
     this.original = source;
     this.rows = chartDraft(source);
     if (!this.rows.some(row => row.bars?.length)) this.rows.push({ bars: [blank()] });
@@ -228,13 +228,12 @@ export class ChartEditor {
     const scroll = this.root.scrollTop;
     this.root.replaceChildren();
     this.boxes.clear();
-    this.root.style.setProperty('--chart-columns', this.columns);
-    this.root.style.setProperty('--mobile-chart-columns', this.columns);
+    this.root.style.setProperty('--chart-columns', chartDisplayColumns(this.rows, this.barsPerRow));
     let number = 0;
     this.sectionControls.clear();
     this.sectionPickers = [];
     const sections = sectionRanges(this.rows);
-    for (const item of chartDisplayRows(this.rows, this.columns)) {
+    for (const item of chartDisplayRows(this.rows, this.barsPerRow)) {
       if (item.section) {
         const { section: row, index } = item;
         const section = document.createElement('div');

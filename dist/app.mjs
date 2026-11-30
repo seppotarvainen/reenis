@@ -7,7 +7,7 @@ import { loopRange, trackIcons, trackColors, trackAppearance, chartPosition, bea
   chartTimeline, sectionRepeatCue } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
-import { defaults, barLength, barLyrics, chartDisplayRows, docsHtml, parseChart, readSheet, meterBeats,
+import { defaults, barLength, barLyrics, chartDisplayRows, chartDisplayColumns, docsHtml, parseChart, readSheet, meterBeats,
   normalizeBarsPerRow, chordBeat, timedBarGroups } from './chart.mjs';
 import { fitLyricTracks } from './lyric-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
@@ -1006,7 +1006,7 @@ function renderSheet(resetScroll = true) {
   measures = [];
   activeMeasure = null;
   repeatCues = new Map();
-  const columns = normalizeBarsPerRow(song.barsPerRow);
+  const columns = chartDisplayColumns(chart.rows, song.barsPerRow);
   const beats = meterBeats(song.meter);
   const { sections } = timeline;
   if (selectedSection !== null) {
@@ -1025,13 +1025,12 @@ function renderSheet(resetScroll = true) {
   const scroll = resetScroll ? 0 : sheet.scrollTop;
   sheet.replaceChildren();
   sheet.style.setProperty('--chart-columns', columns);
-  sheet.style.setProperty('--mobile-chart-columns', columns);
   if (!chart.count) {
     const message = song.id ? 'Lisää sanat ja soinnut Muokkaa-painikkeella.'
       : drive.connected ? 'Avaa biisi Biisikirjastosta.' : 'Yhdistä Drive avataksesi biisin.';
     sheet.append(el('p', 'empty', message));
   }
-  for (const row of chartDisplayRows(chart.rows, columns)) {
+  for (const row of chartDisplayRows(chart.rows, song.barsPerRow)) {
     if (row.section) {
       const section = sections.get(row.index);
       const heading = el('h3', 'chart-section', section ? undefined : row.section.heading);
@@ -1940,6 +1939,20 @@ async function pickSongFiles(folder) {
   } catch (error) { notify(friendlyError(error)); }
 }
 
+function updateLayoutFields() {
+  const custom = $('layout-custom').checked;
+  $('layout-widths').hidden = !custom;
+  $('layout-widths').disabled = !custom;
+}
+
+function fillEditor(content) {
+  const { barsPerRow, ...fields } = cleanSheet(content);
+  for (const [name, value] of Object.entries(fields)) editor.elements[name].value = value;
+  editor.elements.layoutMode.value = barsPerRow === null ? 'original' : 'custom';
+  editor.elements.barsPerRow.value = String(barsPerRow ?? 4);
+  updateLayoutFields();
+}
+
 function openEditor(mode) {
   editMode = mode;
   const creating = mode === 'create';
@@ -1947,9 +1960,10 @@ function openEditor(mode) {
   const editableConfig = creating || song.id === 'demo' || canUseFile(songStorage?.configFile);
   editor.reset();
   editor.elements.title.readOnly = !creating && !canRenameSong();
-  for (const name of ['bpm', 'meter', 'unit', 'offset', 'barsPerRow']) editor.elements[name].disabled = !editableConfig;
+  for (const name of ['bpm', 'meter', 'unit', 'offset']) editor.elements[name].disabled = !editableConfig;
+  $('layout-options').disabled = !editableConfig;
   for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = !creating;
-  for (const [name, value] of Object.entries(cleanSheet(content))) editor.elements[name].value = value;
+  fillEditor(content);
   $('editor-title').textContent = creating ? 'Tuo biisi' : 'Biisin asetukset';
   $('editor-submit').textContent = creating ? 'Tuo Driveen' : 'Tallenna';
   $('editor-error').textContent = '';
@@ -2484,10 +2498,14 @@ $('bar').onclick = () => {
   text.setRangeText(' | ', text.selectionStart, text.selectionEnd, 'end');
   text.focus();
 };
+for (const id of ['layout-original', 'layout-custom']) $(id).onchange = updateLayoutFields;
 editor.onsubmit = async event => {
   event.preventDefault();
   if (busy || (editMode === 'edit' && !canEditSettings())) return;
-  const data = { ...cleanSheet(editMode === 'create' ? defaults : song), ...Object.fromEntries(new FormData(editor)) };
+  const form = Object.fromEntries(new FormData(editor));
+  const data = { ...cleanSheet(editMode === 'create' ? defaults : song), ...form };
+  if (form.layoutMode === 'original') data.barsPerRow = null;
+  else if (form.layoutMode === 'custom') data.barsPerRow = Number(form.barsPerRow);
   const submit = $('editor-submit');
   busy = true;
   submit.disabled = true;
@@ -2495,7 +2513,7 @@ editor.onsubmit = async event => {
   try {
     const sheet = readSheet({
       title: data.title.trim(), bpm: Number(data.bpm), meter: data.meter,
-      unit: Number(data.unit), offset: Number(data.offset), barsPerRow: Number(data.barsPerRow), chart: data.chart
+      unit: Number(data.unit), offset: Number(data.offset), barsPerRow: data.barsPerRow, chart: data.chart
     });
     if (!sheet.title) throw new Error('Anna biisille nimi.');
     if (editMode === 'create') await createSong(sheet, [...editor.elements.audio.files]);
@@ -2505,7 +2523,7 @@ editor.onsubmit = async event => {
     $('editor-error').textContent = friendlyError(error);
     if (!drive.connected && (editMode === 'create' || song.id !== 'demo')) {
       const savedData = cleanSheet({
-        ...data, bpm: Number(data.bpm), unit: Number(data.unit), offset: Number(data.offset), barsPerRow: Number(data.barsPerRow)
+        ...data, bpm: Number(data.bpm), unit: Number(data.unit), offset: Number(data.offset)
       });
       const target = song.id;
       const mode = editMode;
@@ -2517,7 +2535,7 @@ editor.onsubmit = async event => {
           return;
         }
         $('editor').showModal();
-        for (const [key, value] of Object.entries(savedData)) editor.elements[key].value = value;
+        fillEditor(savedData);
       };
       $('editor').close();
       showDrive('Drive-yhteys vanheni. Yhdistä uudelleen jatkaaksesi muokkausta.');

@@ -1,5 +1,5 @@
-export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, barsPerRow: 4, chart: '' };
-export const normalizeBarsPerRow = value => [1, 2, 4].includes(value) ? value : defaults.barsPerRow;
+export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, barsPerRow: null, chart: '' };
+export const normalizeBarsPerRow = value => [1, 2, 4].includes(value) ? value : null;
 export const maxSectionPasses = 99;
 export const sectionPasses = value => Number.isInteger(value) && value >= 2 && value <= maxSectionPasses ? value : 1;
 
@@ -118,6 +118,7 @@ export function chartDisplayRows(rows, barsPerRow) {
       line = null;
       continue;
     }
+    if (!columns) line = null;
     for (const bar of row.bars) {
       if (!line || line.bars.length === columns) {
         line = { bars: [] };
@@ -127,6 +128,11 @@ export function chartDisplayRows(rows, barsPerRow) {
     }
   }
   return display;
+}
+
+export function chartDisplayColumns(rows, barsPerRow) {
+  return normalizeBarsPerRow(barsPerRow) ??
+    rows.reduce((max, row) => Math.max(max, row.bars?.length ?? 0), 1);
 }
 
 function parseWords(raw, instrumentalSpacing = true) {

@@ -259,6 +259,19 @@ dialog label { display: grid; gap: 4px; font-size: .88rem; font-weight: 670; min
 dialog input, dialog textarea, dialog select { width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; font-size: .92rem; background: var(--surface); }
 dialog textarea { resize: vertical; font: .9rem/1.45 ui-monospace, monospace; }
 .timing-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.song-layout, .song-layout fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.song-layout legend { margin-block-end: 5px; font-size: .88rem; font-weight: 670; }
+.song-layout fieldset { margin-block-start: 10px; }
+.layout-choices { display: flex; flex-wrap: wrap; gap: 5px; }
+.layout-choices label { position: relative; }
+.layout-choices input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.layout-choices span {
+  display: grid; place-items: center; min-width: 36px; min-height: 34px;
+  padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer;
+}
+.layout-choices input:checked + span { border-color: var(--mint); color: var(--mint); }
+.layout-choices input:focus-visible + span { outline: 2px solid var(--mint); outline-offset: 2px; }
+.layout-choices input:disabled + span { opacity: .55; cursor: default; }
 .editor-tools, .drive-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .hint { font-size: .86rem; color: var(--muted); }
 .form-error { color: var(--pink); font-size: .9rem; white-space: pre-wrap; }
@@ -276,9 +289,6 @@ code { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .workspace-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(8rem, 1fr) auto; }
   .mixer-panel { max-height: min(36dvh, 15rem); min-height: 7.5rem; }
-}
-@media (max-width: 620px) {
-  .chart-line { grid-template-columns: repeat(var(--mobile-chart-columns, 2), minmax(0, 1fr)); }
 }
 @media (max-width: 460px) {
   body { --topbar-height: 47px; }
