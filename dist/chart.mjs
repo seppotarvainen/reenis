@@ -1,4 +1,5 @@
-export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, chart: '' };
+export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, barsPerRow: 4, chart: '' };
+export const normalizeBarsPerRow = value => [1, 2, 4].includes(value) ? value : defaults.barsPerRow;
 export const maxSectionPasses = 99;
 export const sectionPasses = value => Number.isInteger(value) && value >= 2 && value <= maxSectionPasses ? value : 1;
 
@@ -13,7 +14,7 @@ export function readSheet(value) {
       !Number.isFinite(sheet.offset) || sheet.offset < 0) {
     throw new Error('Tarkista tempo, tahtilaji ja aloitusaika.');
   }
-  return sheet;
+  return { ...sheet, barsPerRow: normalizeBarsPerRow(sheet.barsPerRow) };
 }
 
 export function barLength({ bpm, meter, unit }) {
@@ -105,6 +106,27 @@ export function parseChart(raw) {
     }) });
   }
   return { rows, count };
+}
+
+export function chartDisplayRows(rows, barsPerRow) {
+  const columns = normalizeBarsPerRow(barsPerRow);
+  const display = [];
+  let line;
+  for (const [index, row] of rows.entries()) {
+    if ('heading' in row) {
+      display.push({ section: row, index });
+      line = null;
+      continue;
+    }
+    for (const bar of row.bars) {
+      if (!line || line.bars.length === columns) {
+        line = { bars: [] };
+        display.push(line);
+      }
+      line.bars.push({ bar, row });
+    }
+  }
+  return display;
 }
 
 function parseWords(raw, instrumentalSpacing = true) {
@@ -244,12 +266,14 @@ function layoutBar(bar, beats) {
 }
 
 export function docsHtml(sheet) {
-  const rows = parseChart(sheet.chart).rows.map(row => {
-    if ('heading' in row) {
-      const label = row.passes ? row.heading + ' ×' + row.passes : row.heading;
+  const written = parseChart(sheet.chart).rows;
+  const rows = chartDisplayRows(written, sheet.barsPerRow).map(row => {
+    if (row.section) {
+      const { heading, passes } = row.section;
+      const label = passes ? heading + ' ×' + passes : heading;
       return '<h2>' + escape(label) + '</h2>';
     }
-    const columns = row.bars.map(bar => layoutBar(bar, meterBeats(sheet.meter)));
+    const columns = row.bars.map(({ bar }) => layoutBar(bar, meterBeats(sheet.meter)));
     return '<pre style="font-family:Courier New,monospace;font-size:11pt">' +
       escape(columns.map(bar => bar[0]).join('   ')) + '\n' +
       escape(columns.map(bar => bar[1]).join(' | ')) + '</pre>';

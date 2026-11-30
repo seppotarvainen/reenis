@@ -1,4 +1,4 @@
-import { parseChart, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
+import { parseChart, chartDisplayRows, normalizeBarsPerRow, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
   maxSectionPasses, sectionPasses } from './chart.mjs';
 import { fitLyricTrack } from './lyric-layout.mjs';
 import { sectionRanges, linkedSections, sectionContent, insertSection, synchronizeSection,
@@ -186,9 +186,10 @@ export class ChartEditor {
     this.sectionPickers = [];
   }
 
-  open(source, meter = '4/4') {
+  open(source, meter = '4/4', barsPerRow) {
     this.lyricSelection = null;
     this.beats = meterBeats(meter);
+    this.columns = normalizeBarsPerRow(barsPerRow);
     this.original = source;
     this.rows = chartDraft(source);
     if (!this.rows.some(row => row.bars?.length)) this.rows.push({ bars: [blank()] });
@@ -227,16 +228,15 @@ export class ChartEditor {
     const scroll = this.root.scrollTop;
     this.root.replaceChildren();
     this.boxes.clear();
-    const lines = this.rows.filter(row => row.bars).map(row => row.bars.length).sort((a, b) => a - b);
-    const columns = Math.min(4, lines[Math.floor((lines.length - 1) / 2)] || 1);
-    this.root.style.setProperty('--chart-columns', columns);
-    this.root.style.setProperty('--mobile-chart-columns', Math.min(columns, 2));
+    this.root.style.setProperty('--chart-columns', this.columns);
+    this.root.style.setProperty('--mobile-chart-columns', this.columns);
     let number = 0;
     this.sectionControls.clear();
     this.sectionPickers = [];
     const sections = sectionRanges(this.rows);
-    for (const [index, row] of this.rows.entries()) {
-      if ('heading' in row) {
+    for (const item of chartDisplayRows(this.rows, this.columns)) {
+      if (item.section) {
+        const { section: row, index } = item;
         const section = document.createElement('div');
         section.className = 'edit-section';
         section.append(this.sectionPicker(index, 'Lisää osio ennen'));
@@ -304,7 +304,7 @@ export class ChartEditor {
 
       const line = document.createElement('div');
       line.className = 'chart-line edit-line';
-      for (const bar of row.bars) line.append(this.makeBar(row, bar, ++number));
+      for (const { bar, row } of item.bars) line.append(this.makeBar(row, bar, ++number));
       this.root.append(line);
     }
     this.root.append(this.sectionPicker(this.rows.length, 'Lisää osio loppuun'));

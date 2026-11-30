@@ -3,15 +3,16 @@ import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, SESSION_NAME, projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
-import { loopRange, trackIcons, trackColors, trackAppearance, chartColumns, chartPosition, beatPulse,
+import { loopRange, trackIcons, trackColors, trackAppearance, chartPosition, beatPulse,
   chartTimeline, sectionRepeatCue } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
-import { defaults, barLength, barLyrics, docsHtml, parseChart, readSheet, meterBeats, chordBeat, timedBarGroups } from './chart.mjs';
+import { defaults, barLength, barLyrics, chartDisplayRows, docsHtml, parseChart, readSheet, meterBeats,
+  normalizeBarsPerRow, chordBeat, timedBarGroups } from './chart.mjs';
 import { fitLyricTracks } from './lyric-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
-  updateTrackSettings, moveTrackOrder, songTiming, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
+  updateTrackSettings, moveTrackOrder, songSettings, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
   checkSongFile, checkConfigFile, checkSheetFile } from './song-files.mjs';
 import { googleConfig } from './config.mjs';
 import { chordTransposer, transposeChart } from './transpose.mjs';
@@ -28,7 +29,8 @@ const scoreTextKey = 'reenis.score-text.v1';
 const countKey = 'reenis.count-in.v1';
 const notationKey = 'reenis.chord-notation.v1';
 const emptySong = { ...defaults, id: null };
-const cleanSheet = ({ title, bpm, meter, unit, offset, chart }) => ({ title, bpm, meter, unit, offset, chart });
+const cleanSheet = ({ title, chart, ...data }) => ({ title, chart, ...songSettings(data),
+  barsPerRow: normalizeBarsPerRow(data.barsPerRow) });
 const iconPaths = {
   ensemble: '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 4a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/>',
   pulse: '<path d="M2 12h4l2-5 4 11 4-14 2 8h4"/>',
@@ -229,7 +231,7 @@ function renderRoom() {
   $('chart-import').disabled = $('edit').disabled;
   $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
     !chart?.rows.some(row => row.bars?.some(bar => bar.words.some(word => word.chord)));
-  $('timing').disabled = !canEditSong() || (song.id !== 'demo' && !canUseFile(songStorage?.configFile));
+  $('timing').disabled = !canEditSettings();
   updateQuickAvailability();
 }
 
@@ -1004,7 +1006,7 @@ function renderSheet(resetScroll = true) {
   measures = [];
   activeMeasure = null;
   repeatCues = new Map();
-  const columns = chartColumns(chart.rows);
+  const columns = normalizeBarsPerRow(song.barsPerRow);
   const beats = meterBeats(song.meter);
   const { sections } = timeline;
   if (selectedSection !== null) {
@@ -1023,22 +1025,22 @@ function renderSheet(resetScroll = true) {
   const scroll = resetScroll ? 0 : sheet.scrollTop;
   sheet.replaceChildren();
   sheet.style.setProperty('--chart-columns', columns);
-  sheet.style.setProperty('--mobile-chart-columns', Math.min(2, columns));
+  sheet.style.setProperty('--mobile-chart-columns', columns);
   if (!chart.count) {
     const message = song.id ? 'Lisää sanat ja soinnut Muokkaa-painikkeella.'
       : drive.connected ? 'Avaa biisi Biisikirjastosta.' : 'Yhdistä Drive avataksesi biisin.';
     sheet.append(el('p', 'empty', message));
   }
-  for (const [index, row] of chart.rows.entries()) {
-    if ('heading' in row) {
-      const section = sections.get(index);
-      const heading = el('h3', 'chart-section', section ? undefined : row.heading);
+  for (const row of chartDisplayRows(chart.rows, columns)) {
+    if (row.section) {
+      const section = sections.get(row.index);
+      const heading = el('h3', 'chart-section', section ? undefined : row.section.heading);
       if (section) heading.append(sectionButton(section));
       sheet.append(heading);
       continue;
     }
     const line = el('div', 'chart-line');
-    for (const bar of row.bars) {
+    for (const { bar } of row.bars) {
       const button = el('div', 'measure');
       button.tabIndex = 0;
       button.dataset.measure = bar.index;
@@ -1250,7 +1252,7 @@ async function saveQuickEdit(edit, value) {
     savingQuick = true;
     if (form) form.inert = true;
     renderRoom();
-    await saveEdit({ ...cleanSheet(song), chart }, () => {
+    await saveChart(chart, () => {
       renderSheet(false);
       if (!$('score-panel').hidden) void loadScore();
       updateTime(true);
@@ -1269,7 +1271,7 @@ function setChartEditing(active) {
     if ($('edit').disabled || editingChart || starting || tempoJob) return;
     closeQuickEdit();
     pauseLocal();
-    visualEditor.open(song.chart, song.meter);
+    visualEditor.open(song.chart, song.meter, song.barsPerRow);
   } else {
     visualEditor.closeBarMenu?.();
   }
@@ -1307,7 +1309,7 @@ async function saveVisualChart() {
   $('chart-edit-error').textContent = '';
   try {
     const text = visualEditor.source;
-    if (text !== song.chart || song.folder && !songStorage.sheetFile) await saveEdit({ ...cleanSheet(song), chart: text });
+    if (text !== song.chart || song.folder && !songStorage.sheetFile) await saveChart(text);
     setChartEditing(false);
   } catch (error) {
     $('chart-edit-error').textContent = friendlyError(error);
@@ -1332,6 +1334,16 @@ function canEditChart() {
 function canEditSong() {
   return Boolean(song.id) && !loadJob && !room && !savingQuick && !trackSaving && (song.id === 'demo' ||
     canUseFile(songStorage?.configFile) || canEditChart());
+}
+
+function canRenameSong() {
+  return song.id === 'demo' || Boolean(song.folder && song.folder.capabilities?.canRename !== false &&
+    song.folder.isAppAuthorized !== false);
+}
+
+function canEditSettings() {
+  return Boolean(song.id) && !loadJob && !room && !savingQuick && !trackSaving &&
+    (canRenameSong() || canUseFile(songStorage?.configFile));
 }
 
 function canSaveTrack() {
@@ -1515,7 +1527,7 @@ function renderSong() {
   $('restart').disabled = !player.duration;
   $('export').disabled = !song.folder || song.folder.capabilities?.canAddChildren === false;
   $('edit').disabled = !canEditSong() || !canEditChart();
-  $('timing').disabled = !canEditSong() || (song.id !== 'demo' && !canUseFile(songStorage?.configFile));
+  $('timing').disabled = !canEditSettings();
   renderTracks();
   renderSheet();
   renderPracticeControls();
@@ -1930,18 +1942,21 @@ async function pickSongFiles(folder) {
 
 function openEditor(mode) {
   editMode = mode;
-  const content = mode === 'create' ? defaults : song;
+  const creating = mode === 'create';
+  const content = creating ? defaults : song;
+  const editableConfig = creating || song.id === 'demo' || canUseFile(songStorage?.configFile);
   editor.reset();
-  editor.elements.title.readOnly = mode === 'edit' && song.id !== 'demo';
-  for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = mode !== 'create';
+  editor.elements.title.readOnly = !creating && !canRenameSong();
+  for (const name of ['bpm', 'meter', 'unit', 'offset', 'barsPerRow']) editor.elements[name].disabled = !editableConfig;
+  for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = !creating;
   for (const [name, value] of Object.entries(cleanSheet(content))) editor.elements[name].value = value;
-  $('editor-title').textContent = mode === 'create' ? 'Tuo biisi' : 'Biisin ajoitus';
-  $('editor-submit').textContent = mode === 'create' ? 'Tuo Driveen' : 'Tallenna';
+  $('editor-title').textContent = creating ? 'Tuo biisi' : 'Biisin asetukset';
+  $('editor-submit').textContent = creating ? 'Tuo Driveen' : 'Tallenna';
   $('editor-error').textContent = '';
-  $('file-fields').hidden = mode !== 'create';
-  editor.elements.audio.required = mode === 'create';
-  $('capture').disabled = mode === 'create' || !player.duration;
-  $('editor-play').hidden = mode === 'create' || !player.duration;
+  $('file-fields').hidden = !creating;
+  editor.elements.audio.required = creating;
+  $('capture').disabled = creating || !editableConfig || !player.duration;
+  $('editor-play').hidden = creating || !player.duration;
   $('editor').showModal();
 }
 
@@ -1988,7 +2003,7 @@ async function createSong(data, audioFiles) {
     known.push({ ...saved, appProperties: { reenisTrack: String(index) } });
   }
   $('editor-submit').textContent = 'Tallennetaan sanat ja soinnut';
-  const settings = songTiming(data);
+  const settings = songSettings(data);
   const existing = findSongFiles(known);
   const configFile = await saveNamedFile(drive, draft.folder.id, existing.configFile, SETTINGS, jsonBlob(settings));
   const sheetFile = await saveNamedFile(drive, draft.folder.id, existing.sheetFile, SHEET, reenisChartBlob(data.chart));
@@ -1996,7 +2011,7 @@ async function createSong(data, audioFiles) {
     track.id = known.find(file => file.appProperties?.reenisTrack === String(index))?.id;
   }
   const folder = await (await drive.request('/files/' + draft.folder.id, {
-    fields: 'id,name,driveId,capabilities(canAddChildren)', supportsAllDrives: true
+    fields: 'id,name,parents,driveId,isAppAuthorized,capabilities(canAddChildren,canRename)', supportsAllDrives: true
   }, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ appProperties: { reenisState: 'ready' } })
@@ -2015,46 +2030,69 @@ async function createSong(data, audioFiles) {
 
 function updateSongName() {
   const entry = library.find(entry => entry.id === song.id);
-  if (entry) entry.title = song.title;
+  if (entry) Object.assign(entry, { title: song.title, folder: song.folder });
+  updateSongUrl(song.folder);
 }
 
-async function saveEdit(data, refresh = renderSong) {
+async function saveChart(chart, refresh = renderSong) {
   if (song.id === 'demo') {
-    Object.assign(demo, data);
+    demo.chart = chart;
     writeLocal(demoKey, cleanSheet(demo));
     refresh();
     notify('Demon muutokset tallennettiin tähän selaimeen.');
     return;
   }
   if (!drive.connected) throw new Error('Yhdistä Drive uudelleen. Teksti on yhä editorissa.');
-  const timing = songTiming(data);
-  const timingChanged = Object.entries(timing).some(([key, value]) => song[key] !== value);
-  const lyricsChanged = data.chart !== song.chart;
-  const saveChart = lyricsChanged || (!songStorage.sheetFile && canEditChart());
-  if (!timingChanged && !saveChart) return;
-  const { configFile, sheetFile, lyricsFile } = findSongFiles(await drive.children(song.folder));
-  const checkChart = async files => {
-    await checkSheetFile(drive, files.sheetFile, songStorage.sheetFile, song.chart);
-    if (!files.sheetFile) checkSongFile(files.lyricsFile, songStorage.lyricsFile, files.lyricsFile?.name ?? 'Sanoitus', false);
-  };
-  if (saveChart) await checkChart({ sheetFile, lyricsFile });
-  if (timingChanged) {
-    await checkConfigFile(drive, configFile, songStorage.configFile, songStorage.settings);
-    const settings = { ...songStorage.settings, ...timing };
-    songStorage.configFile = await saveNamedFile(drive, song.id, configFile, SETTINGS, jsonBlob(settings));
-    songStorage.settings = settings;
-    Object.assign(song, timing);
-  }
-  if (saveChart) {
-    if (timingChanged) await checkChart(findSongFiles(await drive.children(song.folder)));
-    const saved = await saveNamedFile(drive, song.id, sheetFile, SHEET, reenisChartBlob(data.chart));
-    songStorage.sheetFile = saved;
-    songStorage.lyricsFile = saved;
-  }
-  Object.assign(song, data);
-  updateSongName();
+  const { sheetFile, lyricsFile } = findSongFiles(await drive.children(song.folder));
+  await checkSheetFile(drive, sheetFile, songStorage.sheetFile, song.chart);
+  if (!sheetFile) checkSongFile(lyricsFile, songStorage.lyricsFile, lyricsFile?.name ?? 'Sanoitus', false);
+  const saved = await saveNamedFile(drive, song.id, sheetFile, SHEET, reenisChartBlob(chart));
+  songStorage.sheetFile = songStorage.lyricsFile = saved;
+  song.chart = chart;
   refresh();
   notify('Sanat ja soinnut tallennettiin Driveen.');
+}
+
+async function saveSongSettings(data) {
+  const settings = songSettings(data);
+  if (song.id === 'demo') {
+    Object.assign(demo, settings, { title: data.title });
+    writeLocal(demoKey, cleanSheet(demo));
+    renderSong();
+    notify('Demon asetukset tallennettiin tähän selaimeen.');
+    return;
+  }
+  if (!drive.connected) throw new Error('Yhdistä Drive uudelleen ennen tallentamista.');
+  const renamed = data.title !== song.title;
+  const changed = Object.entries(settings).some(([key, value]) => song[key] !== value);
+  if (!renamed && !changed) return;
+  let folder;
+  if (renamed) {
+    if (nameKey(data.title) === '_reenis') throw new Error('Valitse biisille muu nimi kuin _reenis.');
+    if (!canRenameSong()) throw new Error('Tarvitset biisikansion nimen muuttamiseen Drive-oikeuden.');
+    folder = await drive.get(song.id);
+    if (folder.trashed || (folder.name !== song.folder.name && folder.name !== data.title)) {
+      throw new Error('Biisikansio on muuttunut Drivessa. Avaa biisi uudelleen.');
+    }
+  }
+  try {
+    if (changed) {
+      const { configFile } = findSongFiles(await drive.children(song.folder));
+      await checkConfigFile(drive, configFile, songStorage.configFile, songStorage.settings);
+      const saved = { ...songStorage.settings, ...settings };
+      songStorage.configFile = await saveNamedFile(drive, song.id, configFile, SETTINGS, jsonBlob(saved));
+      songStorage.settings = saved;
+      Object.assign(song, settings);
+    }
+    if (renamed) {
+      song.folder = folder.name === data.title ? folder : await drive.rename(song.id, data.title);
+      song.title = songTitle(song.folder.name);
+      updateSongName();
+    }
+  } finally {
+    renderSong();
+  }
+  notify('Biisin asetukset tallennettiin Driveen.');
 }
 
 function showDrive(message = '') {
@@ -2110,7 +2148,7 @@ async function restoreSongFromUrl() {
       if (root?.id !== route.folderId) return;
       const matches = library.filter(entry => songSlug(entry.folder.name) === route.slug);
       if (matches.length > 1 && !route.id) throw new Error('Kansiossa on samalla nimellä useampi biisi. Valitse biisi kirjastosta.');
-      folder = (route.id ? matches.find(entry => entry.id === route.id) : matches[0])?.folder;
+      folder = (route.id ? library.find(entry => entry.id === route.id) : matches[0])?.folder;
     } else {
       folder = library.find(entry => entry.id === route.id)?.folder ?? await drive.get(route.id);
     }
@@ -2349,7 +2387,7 @@ transposeForm.onsubmit = event => {
   if ($('transpose-save').disabled) return;
   if (transposeDraft !== null) {
     if (!editingChart || savingChart) return;
-    visualEditor.open(source, song.meter);
+    visualEditor.open(source, song.meter, song.barsPerRow);
     visualEditor.render();
   } else {
     const { semitones, notation } = transposeForm.elements;
@@ -2397,7 +2435,7 @@ $('chart-import-form').onsubmit = async event => {
   input.readOnly = true;
   errorText.textContent = '';
   try {
-    await saveEdit({ ...cleanSheet(song), chart: source });
+    await saveChart(source);
     $('chart-import-dialog').close();
   } catch (error) {
     errorText.textContent = friendlyError(error);
@@ -2408,7 +2446,7 @@ $('chart-import-form').onsubmit = async event => {
     input.readOnly = false;
   }
 };
-$('timing').onclick = () => openEditor('edit');
+$('timing').onclick = () => { if (canEditSettings()) openEditor('edit'); };
 $('chart-save').onclick = saveVisualChart;
 $('chart-cancel').onclick = () => setChartEditing(false);
 $('play').onclick = () => togglePlay();
@@ -2448,8 +2486,8 @@ $('bar').onclick = () => {
 };
 editor.onsubmit = async event => {
   event.preventDefault();
-  if (busy) return;
-  const data = Object.fromEntries(new FormData(editor));
+  if (busy || (editMode === 'edit' && !canEditSettings())) return;
+  const data = { ...cleanSheet(editMode === 'create' ? defaults : song), ...Object.fromEntries(new FormData(editor)) };
   const submit = $('editor-submit');
   busy = true;
   submit.disabled = true;
@@ -2457,17 +2495,17 @@ editor.onsubmit = async event => {
   try {
     const sheet = readSheet({
       title: data.title.trim(), bpm: Number(data.bpm), meter: data.meter,
-      unit: Number(data.unit), offset: Number(data.offset), chart: data.chart
+      unit: Number(data.unit), offset: Number(data.offset), barsPerRow: Number(data.barsPerRow), chart: data.chart
     });
     if (!sheet.title) throw new Error('Anna biisille nimi.');
     if (editMode === 'create') await createSong(sheet, [...editor.elements.audio.files]);
-    else await saveEdit(sheet);
+    else await saveSongSettings(sheet);
     $('editor').close();
   } catch (error) {
     $('editor-error').textContent = friendlyError(error);
     if (!drive.connected && (editMode === 'create' || song.id !== 'demo')) {
       const savedData = cleanSheet({
-        ...data, bpm: Number(data.bpm), unit: Number(data.unit), offset: Number(data.offset)
+        ...data, bpm: Number(data.bpm), unit: Number(data.unit), offset: Number(data.offset), barsPerRow: Number(data.barsPerRow)
       });
       const target = song.id;
       const mode = editMode;

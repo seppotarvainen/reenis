@@ -35,13 +35,6 @@ export function trackAppearance(track, index) {
   return { icon, color: color[1] };
 }
 
-export function chartColumns(rows) {
-  const lengths = rows.filter(row => row.bars?.length).map(row => row.bars.length).sort((a, b) => a - b);
-  if (!lengths.length) return 1;
-  const typical = lengths[Math.floor((lengths.length - 1) / 2)];
-  return Math.min(4, typical);
-}
-
 export function chartPosition(seconds, offset, duration) {
   if (seconds < offset) return { index: -1, progress: 0 };
   const position = (seconds - offset) / duration;

@@ -39,8 +39,8 @@ export function readSongSettings(raw, title, chart) {
   if (!object(raw) || (raw.tracks !== undefined && !object(raw.tracks))) {
     throw new Error('config.json pitää kirjoittaa JSON-objektina. Käytä raitojen avaimina äänitiedostojen nimiä.');
   }
-  const { bpm = defaults.bpm, meter = defaults.meter, unit = defaults.unit, offset = defaults.offset } = raw;
-  return { ...readSheet({ title, chart, bpm, meter, unit, offset }), trackSettings: raw.tracks ?? {} };
+  const { bpm = defaults.bpm, meter = defaults.meter, unit = defaults.unit, offset = defaults.offset, barsPerRow } = raw;
+  return { ...readSheet({ title, chart, bpm, meter, unit, offset, barsPerRow }), trackSettings: raw.tracks ?? {} };
 }
 
 export function trackSources(files, settings, order) {
@@ -82,8 +82,8 @@ export function updateTrackSettings(settings, file, changes) {
   ]);
 }
 
-export function songTiming({ bpm, meter, unit, offset }) {
-  return { bpm, meter, unit, offset };
+export function songSettings({ bpm, meter, unit, offset, barsPerRow }) {
+  return { bpm, meter, unit, offset, barsPerRow };
 }
 
 export function readReenisChart(value) {
