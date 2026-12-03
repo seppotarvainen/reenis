@@ -123,8 +123,8 @@ h1 { font-size: .97rem; line-height: 1.4; letter-spacing: .025em; font-weight: 8
 .chord-word { display: inline-flex; flex-direction: column; min-width: 0; max-width: 100%; }
 .chord { min-height: 1.25em; color: var(--pink); font: 750 var(--measure-chord-size, .83rem)/1.25 ui-monospace, monospace; white-space: pre-wrap; }
 .lyric { min-height: 1.26em; white-space: break-spaces; }
-.measure-beat-chords { flex: 0 0 100%; display: grid; grid-template-columns: repeat(var(--beat-slots), minmax(0, 1fr)); }
-.measure-beat-chords .chord { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.measure-beat-chords { flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.measure-beat-chords .chord { grid-column: 1; justify-self: start; width: max-content; max-width: 100%; overflow-wrap: anywhere; }
 .measure-lyric-beats { flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-lyric-step] { grid-column: 1; grid-row: 1; justify-self: start; width: max-content; max-width: 100%; }
 .measure-lyric-beat { display: flex; flex-direction: column; min-width: 0; padding-right: 2px; overflow-wrap: anywhere; }

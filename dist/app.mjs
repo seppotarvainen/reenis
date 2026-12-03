@@ -10,6 +10,7 @@ import { scoreMeasures, renderNotation } from './score.mjs';
 import { defaults, barLength, barLyrics, chartDisplayRows, chartDisplayColumns, docsHtml, parseChart, readSheet, meterBeats,
   normalizeBarsPerRow, chordBeat, timedBarGroups } from './chart.mjs';
 import { fitLyricTracks } from './lyric-layout.mjs';
+import { fitChordTracks } from './chord-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
   updateTrackSettings, moveTrackOrder, songSettings, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
@@ -791,7 +792,7 @@ function setSongView(notation) {
     void loadScore();
   } else {
     scoreJob?.abort();
-    fitLyricTracks($('sheet'));
+    fitSheetTracks();
     updateTime(true);
   }
 }
@@ -844,7 +845,7 @@ function setPerformance(active) {
   if (active) closeQuickEdit();
   if (active === document.body.classList.contains('performance')) return;
   document.body.classList.toggle('performance', active);
-  fitLyricTracks($('sheet'));
+  fitSheetTracks();
   fitLyricTracks($('score'));
   renderTracks();
   updateQuickAvailability();
@@ -1108,20 +1109,11 @@ function renderSheet(resetScroll = true) {
         if (symbols.length) {
           const track = el('span', 'measure-beat-chords');
           const slots = beats * 4;
-          track.style.setProperty('--beat-slots', slots);
-          const positions = symbols.map((word, index) => {
+          track.dataset.chordSlots = slots;
+          for (const [index, word] of symbols.entries()) {
             const beat = word.beat ?? chordBeat(word, index, symbols.length, beats);
-            const column = Math.min(slots, 1 + (beat - 1) * 4);
-            return { word, index, column };
-          }).sort((a, b) => a.column - b.column);
-          const laneEnds = [];
-          for (const { word, index, column } of positions) {
             const chord = renderChord(word, index);
-            const available = laneEnds.findIndex(end => end <= column);
-            const lane = available < 0 ? laneEnds.length : available;
-            laneEnds[lane] = column + Math.ceil((chord.textContent.length + 1) / 1.5);
-            chord.style.gridColumn = column + ' / -1';
-            chord.style.gridRow = lane + 1;
+            chord.dataset.chordSlot = Math.min(slots - 1, (beat - 1) * 4);
             chord.title = chord.textContent;
             track.append(chord);
           }
@@ -1176,7 +1168,7 @@ function renderSheet(resetScroll = true) {
     }
     sheet.append(line);
   }
-  fitLyricTracks(sheet);
+  fitSheetTracks();
   sheet.scrollTop = scroll;
   updateQuickAvailability();
 }
@@ -2676,7 +2668,13 @@ document.addEventListener('keydown', event => {
   }
 });
 new ResizeObserver(draw).observe($('wave'));
-new ResizeObserver(() => fitLyricTracks($('sheet'))).observe($('sheet'));
+function fitSheetTracks() {
+  const sheet = $('sheet');
+  fitChordTracks(sheet);
+  fitLyricTracks(sheet);
+}
+
+new ResizeObserver(fitSheetTracks).observe($('sheet'));
 new ResizeObserver(() => {
   redrawScore();
   fitLyricTracks($('score'));
