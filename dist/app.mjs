@@ -1566,6 +1566,7 @@ function renderSong() {
   const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
   $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
   const duration = guestView()?.duration ?? player.duration;
+  $('player').hidden = !duration;
   $('duration').textContent = fmt(duration);
   $('seek').max = duration;
   $('seek').disabled = !player.duration;
@@ -1722,10 +1723,10 @@ async function openSong(folder, promptIfMissing = true) {
     const files = await drive.children(folder);
     if (job.signal.aborted) return;
     const { configFile, sheetFile, lyricsFile } = findSongFiles(files);
-    if (!files.some(isAudio) && promptIfMissing && !drive.canReadAll && config.apiKey && config.projectNumber) {
+    if (!lyricsFile && !files.some(isAudio) && promptIfMissing && !drive.canReadAll && config.apiKey && config.projectNumber) {
       const picked = await drive.pick(config, { parent: folder.id, sharedDrive: Boolean(folder.driveId) });
-      if (job.signal.aborted || !picked.length) return;
-      return await openSong(folder, false);
+      if (job.signal.aborted) return;
+      if (picked.length) return await openSong(folder, false);
     }
     const [settings, chart] = await Promise.all([
       configFile ? drive.media(configFile, job.signal, true).then(response => response.json()) : {},
@@ -1769,7 +1770,6 @@ async function openSong(folder, promptIfMissing = true) {
     if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title, folder });
     if (missing.length) notify('Raitoja ei voitu avata: ' + missing.join(', '));
     else if (inputs.some(input => input.midiIssue)) notify('Jokin MIDI-tiedosto puuttuu tai sopivia tiedostoja on useampi. Tarkista nimet tai valitse tiedostot Drivesta.');
-    else if (!inputs.length) notify('Biisikansiossa ei näy ääniraitoja. Rajatuilla oikeuksilla avaa tiedostot Google-valitsimessa.');
   } catch (error) {
     if (!job.signal.aborted) notify(friendlyError(error));
   } finally {
@@ -2035,11 +2035,10 @@ function openEditor(mode) {
   $('layout-options').disabled = !editableConfig;
   for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = !creating;
   fillEditor(content);
-  $('editor-title').textContent = creating ? 'Tuo biisi' : 'Biisin asetukset';
-  $('editor-submit').textContent = creating ? 'Tuo Driveen' : 'Tallenna';
+  $('editor-title').textContent = creating ? 'Lisää biisi' : 'Biisin asetukset';
+  $('editor-submit').textContent = creating ? 'Tallenna Driveen' : 'Tallenna';
   $('editor-error').textContent = '';
   $('file-fields').hidden = !creating;
-  editor.elements.audio.required = creating;
   $('capture').disabled = creating || !editableConfig || !player.duration;
   $('editor-play').hidden = creating || !player.duration;
   $('editor').showModal();
@@ -2049,7 +2048,6 @@ async function createSong(data, audioFiles) {
   const selected = root;
   if (!selected || !drive.connected) throw new Error('Yhdistä Drive ja valitse kansio.');
   if (selected.capabilities?.canAddChildren === false) throw new Error('Tähän kansioon tarvitaan kirjoitusoikeus.');
-  if (!audioFiles.length) throw new Error('Lisää ainakin yksi ääniraita.');
   if (nameKey(data.title) === '_reenis') throw new Error('Valitse biisille muu nimi kuin _reenis.');
   if (audioFiles.some(file => !isAudio({ name: file.name, mimeType: file.type }))) {
     throw new Error('Valitse ääniraitoja, esimerkiksi WAV-, MP3-, FLAC- tai M4A-tiedostoja.');
@@ -2063,12 +2061,11 @@ async function createSong(data, audioFiles) {
     draft = { signature, importId: crypto.randomUUID(), buffers: [] };
     importDraft = draft;
   }
-  const context = player.context();
   for (const [index, file] of audioFiles.entries()) {
     if (draft.buffers[index]) continue;
     $('editor-submit').textContent = 'Tarkistetaan raita ' + (index + 1) + ' / ' + audioFiles.length;
     try {
-      draft.buffers[index] = newTrack(file.name, await context.decodeAudioData(await file.arrayBuffer()), { fileName: file.name });
+      draft.buffers[index] = newTrack(file.name, await player.context().decodeAudioData(await file.arrayBuffer()), { fileName: file.name });
     } catch {
       throw new Error('Selain ei osannut avata raitaa ”' + file.name + '”. Kokeile WAV- tai MP3-versiota.');
     }
@@ -2651,7 +2648,7 @@ editor.onsubmit = async event => {
   } finally {
     busy = false;
     submit.disabled = false;
-    submit.textContent = editMode === 'create' ? 'Tuo Driveen' : 'Tallenna';
+    submit.textContent = editMode === 'create' ? 'Tallenna Driveen' : 'Tallenna';
   }
 };
 

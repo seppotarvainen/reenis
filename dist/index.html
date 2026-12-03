@@ -112,7 +112,7 @@
         </div>
       </aside>
     </div>
-    <section class="player card" aria-label="Soitin">
+    <section class="player card" id="player" aria-label="Soitin">
       <div class="transport">
         <button id="play" class="play" aria-label="Toista" data-icon="play"></button>
         <button id="restart" class="icon-button restart" aria-label="Palaa alkuun" title="Palaa alkuun" data-icon="restart"></button>
@@ -198,7 +198,7 @@
   </dialog>
   <dialog id="library" aria-labelledby="library-title">
     <div class="library-panel" id="library-panel">
-      <div class="dialog-head"><h2 id="library-title">Biisikirjasto</h2><div class="header-actions"><button class="button small" id="new-song"><span data-icon="plus"></span>Tuo biisi</button><button type="button" class="icon-button" id="library-close" data-close="library" aria-label="Sulje" data-icon="close"></button></div></div>
+      <div class="dialog-head"><h2 id="library-title">Biisikirjasto</h2><div class="header-actions"><button class="button small" id="new-song"><span data-icon="plus"></span>Lisää biisi</button><button type="button" class="icon-button" id="library-close" data-close="library" aria-label="Sulje" data-icon="close"></button></div></div>
       <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="Hae biisiä…" aria-label="Hae biisiä"></label>
       <p class="side-label" id="library-label">Demo</p>
       <nav id="songs" aria-label="Biisit"></nav>
@@ -290,7 +290,7 @@
       <div class="editor-tools"><button type="button" class="button small" id="editor-play">Toista / tauko</button><button type="button" class="button small" id="capture">Käytä toistokohtaa</button><button type="button" class="button small" id="chord">Lisää sointu</button><button type="button" class="button small" id="bar">Lisää tahtiviiva</button></div>
       <label id="import-chart">Sanat ja soinnut<textarea name="chart" rows="9" maxlength="100000" spellcheck="false" placeholder="# Säkeistö&#10;[Am]Kun ilta | [F]saapuu"></textarea></label>
       <p class="hint" id="import-hint">Liitä teksti Docsista. Erota tahdit merkillä |, kirjoita sointu muodossa [Am] ja aloita osan otsikko merkillä #.</p>
-      <div id="file-fields"><label>Ääniraidat<input name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.aif,.aiff,.opus" multiple></label><p class="hint">Valitse erilliset raidat, jotka alkavat samasta vientikohdasta. Tiedostonimistä tulee raitojen nimet.</p></div>
+      <div id="file-fields"><label>Ääniraidat (valinnainen)<input name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.aif,.aiff,.opus" multiple></label><p class="hint">Voit lisätä raidat myöhemmin mikseristä. Jos tuot useita raitoja, valitse samasta vientikohdasta alkavat tiedostot.</p></div>
       <div id="editor-error" class="form-error" role="alert"></div>
       <div class="dialog-actions"><button type="button" class="button" data-close="editor">Peruuta</button><button type="submit" class="button primary" id="editor-submit">Tallenna</button></div>
     </form>
