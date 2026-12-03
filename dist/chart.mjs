@@ -271,18 +271,59 @@ function layoutBar(bar, beats) {
   return [chords || ' ', lyrics || ' '];
 }
 
+const docsLineWidth = 70;
+const barline = ' |';
+
+function splitWideBar(pair) {
+  const rows = pair.map(text => [...text.trimEnd()]);
+  const width = Math.max(1, ...rows.map(row => row.length));
+  const limit = docsLineWidth - barline.length;
+  const pieces = [];
+  let start = 0;
+  while (width - start > limit) {
+    let end = start + limit;
+    const cutsWord = (row, column) => /\S/.test(row[column - 1] ?? '') && /\S/.test(row[column] ?? '');
+    while (end > start && rows.some(row => cutsWord(row, end))) end--;
+    if (end === start) end = start + limit;
+    pieces.push(rows.map(row => row.slice(start, end).join('').trimEnd()));
+    start = end;
+  }
+  pieces.push(rows.map(row => {
+    const text = row.slice(start).join('');
+    return text + ' '.repeat(width - start - [...text].length) + barline;
+  }));
+  return pieces;
+}
+
+function docsLinePairs(bars, beats) {
+  const lines = [];
+  let line = null;
+  for (const { bar } of bars) {
+    const pieces = splitWideBar(layoutBar(bar, beats));
+    const last = pieces.pop();
+    if (line && (pieces.length || [...line[0]].length + 1 + [...last[0]].length > docsLineWidth)) {
+      lines.push(line);
+      line = null;
+    }
+    lines.push(...pieces);
+    line = line ? line.map((text, index) => text + ' ' + last[index]) : last;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 export function docsHtml(sheet) {
   const written = parseChart(sheet.chart).rows;
+  const beats = meterBeats(sheet.meter);
   const rows = chartDisplayRows(written, sheet.barsPerRow).map(row => {
     if (row.section) {
       const { heading, passes } = row.section;
       const label = passes ? heading + ' ×' + passes : heading;
       return '<h2>' + escape(label) + '</h2>';
     }
-    const columns = row.bars.map(({ bar }) => layoutBar(bar, meterBeats(sheet.meter)));
-    return '<pre style="font-family:Courier New,monospace;font-size:11pt">' +
-      escape(columns.map(bar => bar[0]).join('   ')) + '\n' +
-      escape(columns.map(bar => bar[1]).join(' | ')) + '</pre>';
+    return docsLinePairs(row.bars, beats).map(([chords, lyrics]) =>
+      '<pre style="font-family:Courier New,monospace;font-size:11pt"><strong>' + escape(chords) +
+      '</strong>\n' + escape(lyrics) + '</pre>').join('');
   }).join('');
   return '<!doctype html><html lang="fi"><head><meta charset="UTF-8"></head><body><h1>' +
     escape(sheet.title) + '</h1><p>' + escape(sheet.bpm + ' BPM · ' + sheet.meter) + '</p>' + rows + '</body></html>';
