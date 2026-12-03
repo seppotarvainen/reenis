@@ -37,6 +37,12 @@ export class Player {
     this.duration = tracks.reduce((max, track) => Math.max(max, track.buffer.duration), 0);
   }
 
+  setSilentDuration(duration) {
+    if (this.tracks.length) return;
+    this.duration = duration;
+    if (!this.playing) this.position = Math.min(this.position, duration);
+  }
+
   reorderTracks(tracks) {
     const buffers = new Map(this.tracks.map((track, index) => [track, this.playbackBuffers[index]]));
     this.tracks = tracks;

@@ -871,6 +871,10 @@ function formatPoint(point) {
 
 function renderPracticeControls() {
   const guest = room?.role === 'guest';
+  const duration = guestView()?.duration ?? player.duration;
+  $('player').hidden = !song.id && !duration;
+  $('duration').textContent = fmt(duration);
+  $('seek').max = duration;
   const ready = Boolean(player.duration && !loadJob && !roomBusy && !guest && !(room?.role === 'lead' && player.playing));
   $('play').disabled = !player.duration || Boolean(loadJob || tempoJob || roomBusy || guest);
   $('seek').disabled = !ready;
@@ -929,6 +933,17 @@ function sectionLoop(section) {
   const start = song.offset + section.start * barDuration;
   const end = Math.min(player.duration, song.offset + section.end * barDuration);
   return loopRange(start, end, player.duration);
+}
+
+function chartPlaybackDuration() {
+  return timeline.count ? song.offset + timeline.count * barDuration : 0;
+}
+
+function resizePracticeLoop() {
+  if (loopEnd !== null) loopEnd = Math.min(loopEnd, player.duration);
+  const range = loopRange(loopStart, loopEnd, player.duration);
+  if (!range) loopStart = loopEnd = selectedSection = null;
+  if (range?.start !== player.loop?.start || range?.end !== player.loop?.end) player.setLoop(range);
 }
 
 function sectionButton(section) {
@@ -990,7 +1005,7 @@ async function changeTempo(rate) {
   updateTime();
   try {
     const tracks = player.tracks;
-    const buffers = await stretchTracks(player.context(), tracks, rate, job.signal);
+    const buffers = tracks.length ? await stretchTracks(player.context(), tracks, rate, job.signal) : [];
     if (job.signal.aborted) return;
     player.setRate(rate, player.tracks === tracks ? buffers : player.tracks.map(track => buffers[tracks.indexOf(track)]));
   } catch (error) {
@@ -1017,6 +1032,10 @@ function renderSheet(resetScroll = true) {
   viewChord = chordTransposer(song.chart, shift, chordNotation);
   $('transpose').textContent = 'Transponoi' + (shift ? ' ' + (shift > 0 ? '+' : '') + shift : '');
   barDuration = barLength(song);
+  if (!player.tracks.length && player.duration !== chartPlaybackDuration()) {
+    player.setSilentDuration(chartPlaybackDuration());
+    if (selectedSection === null) resizePracticeLoop();
+  }
   measures = [];
   activeMeasure = null;
   repeatCues = new Map();
@@ -1258,6 +1277,7 @@ async function saveQuickEdit(edit, value) {
     renderRoom();
     await saveChart(chart, () => {
       renderSheet(false);
+      renderPracticeControls();
       if (!$('score-panel').hidden) void loadScore();
       updateTime(true);
     });
@@ -1565,13 +1585,6 @@ function renderSong() {
   $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
   const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
   $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
-  const duration = guestView()?.duration ?? player.duration;
-  $('player').hidden = !duration;
-  $('duration').textContent = fmt(duration);
-  $('seek').max = duration;
-  $('seek').disabled = !player.duration;
-  $('play').disabled = !player.duration || Boolean(loadJob || tempoJob);
-  $('restart').disabled = !player.duration;
   $('export').disabled = !song.folder || song.folder.capabilities?.canAddChildren === false;
   $('edit').disabled = !canEditSong() || !canEditChart();
   $('timing').disabled = !canEditSettings();
@@ -1971,12 +1984,9 @@ function reloadTracks(tracks, restartAtEnd = false) {
   resumeAfterTempo = wasPlaying || resumeAfterTempo;
   cancelAnimationFrame(frame);
   player.use(tracks);
-  if (loopEnd !== null) loopEnd = Math.min(loopEnd, player.duration);
-  if (!loopRange(loopStart, loopEnd, player.duration)) {
-    loopStart = loopEnd = selectedSection = null;
-  }
+  player.setSilentDuration(chartPlaybackDuration());
   if (!restartAtEnd || !wasNearEnd) player.seek(position);
-  player.setLoop(loopRange(loopStart, loopEnd, player.duration));
+  resizePracticeLoop();
   waveform = peaksFor(tracks, player.duration);
   if (!player.duration) {
     resumeAfterTempo = false;
