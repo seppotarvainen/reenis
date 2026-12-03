@@ -7,7 +7,7 @@ import { loopRange, trackIcons, trackColors, trackAppearance, chartPosition, bea
   chartTimeline, sectionRepeatCue } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
-import { defaults, barLength, barLyrics, chartDisplayRows, chartDisplayColumns, docsHtml, parseChart, readSheet, meterBeats,
+import { defaults, barLength, barLyrics, chartDisplayRows, chartDisplayColumns, docsRtf, parseChart, readSheet, meterBeats,
   normalizeBarsPerRow, chordBeat, timedBarGroups } from './chart.mjs';
 import { fitLyricTracks } from './lyric-layout.mjs';
 import { fitChordTracks } from './chord-layout.mjs';
@@ -2644,7 +2644,7 @@ $('export').onclick = async function () {
   const selected = song;
   this.disabled = true;
   try {
-    const doc = await drive.exportDocs(selected.title, selected.id, docsHtml(selected));
+    const doc = await drive.exportDocs(selected.title, selected.id, docsRtf(selected));
     notify('Google Docs luotiin biisikansioon.', 'https://docs.google.com/document/d/' + encodeURIComponent(doc.id) + '/edit', 'Avaa asiakirja');
   } catch (error) { notify(friendlyError(error)); }
   finally { this.disabled = !song.folder || song.folder.capabilities?.canAddChildren === false; }

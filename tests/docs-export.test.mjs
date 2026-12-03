@@ -1,35 +1,53 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { docsHtml } from '../dist/chart.mjs';
+import { docsRtf } from '../dist/chart.mjs';
+import { Drive } from '../dist/drive.mjs';
 
-const render = chart => docsHtml({ title: 'Biisi', chart, bpm: 120, meter: '4/4' });
-const rows = html => Array.from(html.matchAll(/<pre[^>]*>([^]*?)<\/pre>/g),
-  ([, content]) => content.split('\n'));
-const plain = line => line.replace(/<\/?strong>/g, '');
-const columns = line => [...plain(line).matchAll(/\|/g)].map(match => match.index);
+const render = (chart, barsPerRow) => docsRtf({ title: 'Biisi', chart, bpm: 120, meter: '4/4', barsPerRow });
+const rows = rtf => Array.from(rtf.matchAll(/^\{\\pard\\plain\\f0\\fs22\\sb0\\sa0(\\b)?(?:\\keepn)? ([^\n]*?)\\par\}$/gm),
+  ([, bold, text]) => ({ bold: Boolean(bold), text: text.replace(/\\u(-?\d+)\?/g, (_, code) => String.fromCharCode(Number(code))) }));
+const columns = line => [...line.matchAll(/\|/g)].map(match => match.index);
 
-test('keeps bars equal width across the whole section and wraps lyrics inside each bar', () => {
-  const [first, second, last] = rows(render('# Kertsi\n| [Dm]Roland-mies, Helsingin yössä[Eb7][A] | ' +
-    '[Dm]Roland-mies, tuolla on tähteitä vyössä[Eb7][A] |\n' +
-    '<!-- reenis:timing [{"lyrics":[],"chords":[1,3,4]},{"lyrics":[],"chords":[1,3,4]}] -->\n' +
-    '| [Dm]Alku | [A]Loppu |\n| [F]Päätös |'));
-  assert.equal(first.length, 3);
-  assert.ok(first[0].startsWith('<strong>'));
-  assert.equal(first[1].split('|')[0].trim(), 'Roland-mies, Helsingin yössä');
-  assert.equal(first[2].split('|')[0].trim(), '');
-  assert.equal(first[2].split('|')[1].trim(), 'vyössä');
-  for (const line of [...first, ...second]) {
-    assert.deepEqual(columns(line), [33, 68]);
-    assert.ok(plain(line).length <= 70);
-  }
-  assert.deepEqual(columns(last[0]), [33]);
+test('defaults to two 35-character measures and honors four 17-character measures', () => {
+  const chart = '# Säkeistö\n| [A]Yksi |\n| [B]Kaksi |\n| [C]Kolme |\n| [D]Neljä |';
+  const standard = rows(render(chart));
+  assert.equal(standard.filter(row => row.bold).length, 2);
+  for (const { text } of standard.filter(row => row.text)) assert.deepEqual(columns(text), [33, 68]);
+  const four = rows(render(chart, 4));
+  assert.equal(four.filter(row => row.bold).length, 1);
+  for (const { text } of four) assert.deepEqual(columns(text), [15, 32, 49, 66]);
 });
 
-test('keeps a late custom chord complete, and wraps a long word without dropping text', () => {
+test('uses fixed-pitch Courier, keeps overflow in its measure, and separates blocks by one blank line', () => {
+  const rtf = render('# Kertsi\n| [Dm]Roland-mies, Helsingin yössä | [A]Roland-mies, tuolla on tähteitä vyössä |\n' +
+    '| [Dm]Alku | [A]Loppu |');
+  assert.match(rtf, /\\f0\\fmodern\\fprq1 Courier New;/);
+  const lines = rows(rtf);
+  assert.deepEqual(lines.map(line => line.bold), [true, false, false, false, true, false]);
+  assert.equal(lines[1].text.split('|')[0].trim(), 'Roland-mies, Helsingin yössä');
+  assert.equal(lines[2].text.split('|')[0].trim(), '');
+  assert.equal(lines[2].text.split('|')[1].trim(), 'vyössä');
+  assert.equal(lines[3].text, '');
+  for (const { text } of lines.filter(line => line.text)) assert.deepEqual(columns(text), [33, 68]);
+});
+
+test('moves a late chord left to fit and wraps an overlong lyric without dropping text', () => {
   const word = 'a'.repeat(90);
-  const [row] = rows(render('| [Dm]' + word + ' | [F][c ~ c#] |\n' +
+  const [chords, ...lyrics] = rows(render('| [Dm]' + word + ' | [F][c ~ c#] |\n' +
     '<!-- reenis:timing [null,{"chords":[1,4.75],"lyrics":[]}] -->'));
-  assert.match(row[0], /c ~ c# \|<\/strong>$/);
-  assert.equal(row.slice(1).map(line => line.split('|')[0].trim()).join(''), word);
-  for (const line of row) assert.deepEqual(columns(line), [33, 68]);
+  assert.match(chords.text, /c ~ c# \|$/);
+  assert.equal(chords.text.indexOf('c ~ c#'), 61);
+  assert.equal(lyrics.map(line => line.text.split('|')[0].trim()).join(''), word);
+  for (const { text } of lyrics) assert.deepEqual(columns(text), [33, 68]);
+});
+
+test('uploads RTF for conversion into a Google Doc in the song folder', async () => {
+  const drive = new Drive();
+  drive.upload = async (meta, data) => {
+    assert.equal(meta.mimeType, 'application/vnd.google-apps.document');
+    assert.deepEqual(meta.parents, ['song-folder']);
+    assert.equal(data.type, 'application/rtf');
+    assert.match(await data.text(), /^\{\\rtf1/);
+  };
+  await drive.exportDocs('Biisi', 'song-folder', render('| [Dm]Sanat |'));
 });

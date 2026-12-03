@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartDisplayRows, chartDisplayColumns, docsHtml, parseChart } from '../dist/chart.mjs';
+import { chartDisplayRows, chartDisplayColumns, docsRtf, parseChart } from '../dist/chart.mjs';
 import { readSongSettings, songSettings } from '../dist/song-files.mjs';
 
 const chart = '# Intro\n<!-- reenis:repeat 2 -->\n| [Am] |\n| [G] | [C] |\n# Säkeistö\n| [F] |\n| [Dm] |';
@@ -23,9 +23,10 @@ test('loads a shared width with a safe default and uses it in Docs export', () =
   assert.equal(readSongSettings({}, 'Biisi', chart).barsPerRow, null);
   assert.equal(readSongSettings({ barsPerRow: 3 }, 'Biisi', chart).barsPerRow, null);
   assert.equal(readSongSettings({ barsPerRow: 4 }, 'Biisi', chart).barsPerRow, 4);
-  const exported = width => docsHtml({ ...song, barsPerRow: width });
-  assert.equal(exported(1).match(/<pre /g).length, 5);
-  assert.equal(exported(null).match(/<pre /g).length, 4);
-  assert.equal(exported(4).match(/<pre /g).length, 2);
-  assert.match(exported(4), /Intro ×2/);
+  const exported = width => docsRtf({ ...song, barsPerRow: width });
+  const chordLines = width => exported(width).match(/\\b\\keepn [^\n]*\|\\par/g).length;
+  assert.equal(chordLines(1), 5);
+  assert.equal(chordLines(null), 3);
+  assert.equal(chordLines(4), 2);
+  assert.match(exported(4), /Intro \\u215\?2/);
 });

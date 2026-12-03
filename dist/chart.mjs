@@ -234,12 +234,8 @@ export function chordBeatInBar(bar, chord, index, beats) {
   return Math.min(beats + .5, 1 + Math.round(chord.at / bar.text.length * beats * 2) / 2);
 }
 
-const escape = value => String(value).replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-})[char]);
-
 const docsLineWidth = 70;
-const barline = ' |';
+const barline = ' | ';
 const charCount = text => [...text].length;
 
 function wrapMeasureText(text, width) {
@@ -297,34 +293,47 @@ function docsMeasureRow(bars, width, beats) {
       const text = measure[kind][index] ?? '';
       return text + ' '.repeat(width - charCount(text)) + barline;
     });
-    const text = escape(columns.join(' '));
-    return kind === 'chords' ? '<strong>' + text + '</strong>' : text;
+    return columns.join('').trimEnd();
   });
-  return '<pre style="font-family:Courier New,monospace;font-size:11pt">' +
-    [...lines('chords'), ...lines('lyrics')].join('\n') + '</pre>';
+  return { chords: lines('chords'), lyrics: lines('lyrics') };
 }
 
-export function docsHtml(sheet) {
-  const written = parseChart(sheet.chart).rows;
+function rtfText(text) {
+  return String(text).replace(/[\x00-\x1f\\{}\u0080-\uffff]/g, character => {
+    if ('\\{}'.includes(character)) return '\\' + character;
+    const code = character.charCodeAt(0);
+    if (code < 32) return ' ';
+    return '\\u' + (code > 32767 ? code - 65536 : code) + '?';
+  });
+}
+
+export function docsRtf(sheet) {
+  const columns = normalizeBarsPerRow(sheet.barsPerRow) ?? 2;
+  const width = Math.floor(docsLineWidth / columns) - barline.length;
   const beats = meterBeats(sheet.meter);
-  const sections = [{ rows: [] }];
-  for (const item of chartDisplayRows(written, sheet.barsPerRow)) {
-    if (item.section) sections.push({ heading: item.section, rows: [] });
-    else sections.at(-1).rows.push(item.bars);
+  const paragraph = (text, format = '') =>
+    '{\\pard\\plain\\f0\\fs22\\sb0\\sa0' + format + ' ' + rtfText(text) + '\\par}';
+  const document = [
+    '{\\rtf1\\ansi\\deff0\\uc1{\\fonttbl{\\f0\\fmodern\\fprq1 Courier New;}}',
+    '\\paperw12240\\paperh15840\\margl1080\\margr1080',
+    paragraph(sheet.title, '\\fs40\\b\\sa120\\keepn'),
+    paragraph(sheet.bpm + ' BPM · ' + sheet.meter, '\\sa160\\keepn')
+  ];
+  let first = true;
+  for (const item of chartDisplayRows(parseChart(sheet.chart).rows, columns)) {
+    if (item.section) {
+      const { heading, passes } = item.section;
+      document.push(paragraph(passes ? heading + ' ×' + passes : heading, '\\fs30\\b\\sb160\\sa80\\keepn'));
+      first = true;
+      continue;
+    }
+    if (!first) document.push(paragraph('', '\\keepn'));
+    first = false;
+    const { chords, lyrics } = docsMeasureRow(item.bars, width, beats);
+    for (const line of chords) document.push(paragraph(line, '\\b\\keepn'));
+    lyrics.forEach((line, index) => {
+      document.push(paragraph(line, index < lyrics.length - 1 ? '\\keepn' : ''));
+    });
   }
-  const rows = sections.map(section => {
-    const heading = section.heading;
-    const label = heading ? '<h2>' + escape(heading.passes ? heading.heading + ' ×' + heading.passes : heading.heading) + '</h2>' : '';
-    const columns = Math.min(4, Math.max(1, ...section.rows.map(row => row.length)));
-    const width = Math.floor((docsLineWidth - (columns - 1)) / columns) - barline.length;
-    return label + section.rows.map(row => {
-      let html = '';
-      for (let start = 0; start < row.length; start += columns) {
-        html += docsMeasureRow(row.slice(start, start + columns), width, beats);
-      }
-      return html;
-    }).join('');
-  }).join('');
-  return '<!doctype html><html lang="fi"><head><meta charset="UTF-8"></head><body><h1>' +
-    escape(sheet.title) + '</h1><p>' + escape(sheet.bpm + ' BPM · ' + sheet.meter) + '</p>' + rows + '</body></html>';
+  return document.join('\n') + '\n}';
 }

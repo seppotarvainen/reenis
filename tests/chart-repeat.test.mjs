@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { docsHtml, parseChart } from '../dist/chart.mjs';
+import { docsRtf, parseChart } from '../dist/chart.mjs';
 import { chartDraft, chartSource } from '../dist/chart-edit.mjs';
 import { quickChartSource } from '../dist/chart-quick.mjs';
 import { chartTimeline, sectionRepeatCue } from '../dist/practice.mjs';
@@ -31,7 +31,7 @@ test('repeat metadata survives edits, copies and export', () => {
   const edited = quickChartSource(chart, { type: 'chord', bar: 2, chord: 0 }, 'Dm');
   assert.match(edited, /reenis:repeat 4/);
   assert.match(edited, /\[Dm\]Sana/);
-  assert.match(docsHtml({ title: 'Biisi', bpm: 120, meter: '4/4', chart }), /Intro ×4/);
+  assert.match(docsRtf({ title: 'Biisi', bpm: 120, meter: '4/4', chart }), /Intro \\u215\?4/);
   const copy = insertSection(draft, draft.length, draft[0]);
   assert.equal(copy.passes, 4);
   draft[0].passes = 2;

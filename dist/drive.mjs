@@ -249,9 +249,9 @@ export class Drive {
     return (await this.request(path, { ...params, uploadType: 'multipart' }, { method, body, signal }, UPLOAD)).json();
   }
 
-  exportDocs(title, parent, html) {
+  exportDocs(title, parent, rtf) {
     return this.upload({ name: title + ' – sanat ja soinnut', mimeType: DOC, parents: [parent] },
-      new Blob([html], { type: 'text/html' }));
+      new Blob([rtf], { type: 'application/rtf' }));
   }
 }
 
