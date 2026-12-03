@@ -3,34 +3,33 @@ import test from 'node:test';
 import { docsHtml } from '../dist/chart.mjs';
 
 const render = chart => docsHtml({ title: 'Biisi', chart, bpm: 120, meter: '4/4' });
-const rows = html => Array.from(html.matchAll(/<pre[^>]*><strong>([^\n]*)<\/strong>\n([^\n]*)<\/pre>/g),
-  ([, chords, lyrics]) => [chords, lyrics]);
+const rows = html => Array.from(html.matchAll(/<pre[^>]*>([^]*?)<\/pre>/g),
+  ([, content]) => content.split('\n'));
+const plain = line => line.replace(/<\/?strong>/g, '');
+const columns = line => [...plain(line).matchAll(/\|/g)].map(match => match.index);
 
-function assertAligned(pairs) {
-  for (const [chords, lyrics] of pairs) {
-    assert.ok([...chords].length <= 70);
-    assert.ok([...lyrics].length <= 70);
-    const barlines = line => Array.from(line.matchAll(/\|/g), match => match.index);
-    assert.deepEqual(barlines(chords), barlines(lyrics));
+test('keeps bars equal width across the whole section and wraps lyrics inside each bar', () => {
+  const [first, second, last] = rows(render('# Kertsi\n| [Dm]Roland-mies, Helsingin yössä[Eb7][A] | ' +
+    '[Dm]Roland-mies, tuolla on tähteitä vyössä[Eb7][A] |\n' +
+    '<!-- reenis:timing [{"lyrics":[],"chords":[1,3,4]},{"lyrics":[],"chords":[1,3,4]}] -->\n' +
+    '| [Dm]Alku | [A]Loppu |\n| [F]Päätös |'));
+  assert.equal(first.length, 3);
+  assert.ok(first[0].startsWith('<strong>'));
+  assert.equal(first[1].split('|')[0].trim(), 'Roland-mies, Helsingin yössä');
+  assert.equal(first[2].split('|')[0].trim(), '');
+  assert.equal(first[2].split('|')[1].trim(), 'vyössä');
+  for (const line of [...first, ...second]) {
+    assert.deepEqual(columns(line), [33, 68]);
+    assert.ok(plain(line).length <= 70);
   }
-}
-
-test('exports overlong rows as separate bold chord and lyric pairs at barlines', () => {
-  const pairs = rows(render('# Kertsi\n| [Dm]Roland-mies, Helsingin yössä[Eb7][A] | ' +
-    '[Dm]Roland-mies, tuolla on tähteitä vyössä[Eb7][A] |\n| [Dm]Alku | [A]Loppu |'));
-  assert.equal(pairs.length, 3);
-  assert.match(pairs[0][1], /Helsingin yössä/);
-  assert.match(pairs[1][1], /tähteitä vyössä/);
-  assert.equal((pairs[2][0].match(/\|/g) ?? []).length, 2);
-  assertAligned(pairs);
+  assert.deepEqual(columns(last[0]), [33]);
 });
 
-test('wraps a very long single measure in pairs and marks its barline only at the end', () => {
-  const text = 'Anna sanojen jatkua rauhassa vaikka ne eivät mahdu yhdelle riville tässä yhdessä pitkässä tahdissa';
-  const pairs = rows(render('| [Dm]' + text + ' [A]loppuun |'));
-  assert.equal(pairs.length, 2);
-  assert.equal(pairs.map(([, lyric]) => lyric.replace(/\|$/, '').trim()).join(' '), text + ' loppuun');
-  assert.doesNotMatch(pairs[0][0], /\|/);
-  assert.match(pairs[1][0], /A.*\|/);
-  assertAligned(pairs);
+test('keeps a late custom chord complete, and wraps a long word without dropping text', () => {
+  const word = 'a'.repeat(90);
+  const [row] = rows(render('| [Dm]' + word + ' | [F][c ~ c#] |\n' +
+    '<!-- reenis:timing [null,{"chords":[1,4.75],"lyrics":[]}] -->'));
+  assert.match(row[0], /c ~ c# \|<\/strong>$/);
+  assert.equal(row.slice(1).map(line => line.split('|')[0].trim()).join(''), word);
+  for (const line of row) assert.deepEqual(columns(line), [33, 68]);
 });

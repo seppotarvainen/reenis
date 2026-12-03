@@ -238,92 +238,92 @@ const escape = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[char]);
 
-function layoutBar(bar, beats) {
-  const { words } = bar;
-  if (bar.lyricTiming) {
-    let chords = '';
-    let lyrics = '';
-    for (const { step, text, chords: symbols } of timedBarGroups(bar, beats)) {
-      const column = Math.max(step * 2, chords.length, lyrics.length);
-      chords = chords.padEnd(column) + symbols.map(chord => chord.name).join(' ') + ' ';
-      lyrics = lyrics.padEnd(column) + text;
-    }
-    const width = Math.max(beats * 8, chords.length, lyrics.length);
-    return [chords.padEnd(width), lyrics.padEnd(width)];
-  }
-  if (words.some(word => word.beat !== undefined)) {
-    let chords = '';
-    let previous = 0;
-    for (const [index, word] of words.entries()) {
-      const column = (chordBeat(word, index, words.length, beats) - 1) * 8;
-      chords += ' '.repeat(Math.max(chords ? 1 : 0, column - previous)) + word.chord;
-      previous = chords.length;
-    }
-    return [chords.padEnd(beats * 8), ' '.repeat(Math.max(beats * 8, chords.length))];
-  }
-  let chords = '';
-  let lyrics = '';
-  for (const word of words) {
-    const width = Math.max([...word.chord].length + 1, [...word.text].length);
-    chords += word.chord + ' '.repeat(width - [...word.chord].length);
-    lyrics += word.text + ' '.repeat(width - [...word.text].length);
-  }
-  return [chords || ' ', lyrics || ' '];
-}
-
 const docsLineWidth = 70;
 const barline = ' |';
+const charCount = text => [...text].length;
 
-function splitWideBar(pair) {
-  const rows = pair.map(text => [...text.trimEnd()]);
-  const width = Math.max(1, ...rows.map(row => row.length));
-  const limit = docsLineWidth - barline.length;
-  const pieces = [];
-  let start = 0;
-  while (width - start > limit) {
-    let end = start + limit;
-    const cutsWord = (row, column) => /\S/.test(row[column - 1] ?? '') && /\S/.test(row[column] ?? '');
-    while (end > start && rows.some(row => cutsWord(row, end))) end--;
-    if (end === start) end = start + limit;
-    pieces.push(rows.map(row => row.slice(start, end).join('').trimEnd()));
-    start = end;
+function wrapMeasureText(text, width) {
+  const lines = [];
+  let line = '';
+  for (const word of text.trim().split(/\s+/u)) {
+    const characters = [...word];
+    if (line && charCount(line) + 1 + characters.length <= width) {
+      line += ' ' + word;
+      continue;
+    }
+    if (line) lines.push(line);
+    let offset = 0;
+    for (; offset + width < characters.length; offset += width) {
+      lines.push(characters.slice(offset, offset + width).join(''));
+    }
+    line = characters.slice(offset).join('');
   }
-  pieces.push(rows.map(row => {
-    const text = row.slice(start).join('');
-    return text + ' '.repeat(width - start - [...text].length) + barline;
-  }));
-  return pieces;
+  return [...lines, line];
 }
 
-function docsLinePairs(bars, beats) {
-  const lines = [];
-  let line = null;
-  for (const { bar } of bars) {
-    const pieces = splitWideBar(layoutBar(bar, beats));
-    const last = pieces.pop();
-    if (line && (pieces.length || [...line[0]].length + 1 + [...last[0]].length > docsLineWidth)) {
-      lines.push(line);
-      line = null;
+function docsMeasure(bar, width, beats) {
+  const text = barLyrics(bar);
+  const lyrics = wrapMeasureText(text, width);
+  const chords = [];
+  const symbols = bar.words.filter(word => word.chord);
+  let offset = 0;
+  let index = 0;
+  for (const word of bar.words) {
+    if (word.chord) {
+      const beat = chordBeat(word, index++, symbols.length, beats);
+      const position = word.beat !== undefined || bar.lyricTiming || !text.trim()
+        ? Math.floor((beat - 1) / beats * width)
+        : Math.floor(offset * Math.min(1, width / charCount(text)));
+      for (const [part, symbol] of wrapMeasureText(word.chord, width).entries()) {
+        const length = charCount(symbol);
+        const left = part ? 0 : Math.min(position, width - length);
+        const available = !part ? chords.findIndex(line => charCount(line) < left) : -1;
+        const lane = available < 0 ? chords.length : available;
+        const line = chords[lane] ?? '';
+        chords[lane] = line + ' '.repeat(left - charCount(line)) + symbol;
+      }
     }
-    lines.push(...pieces);
-    line = line ? line.map((text, index) => text + ' ' + last[index]) : last;
+    offset += charCount(word.text);
   }
-  if (line) lines.push(line);
-  return lines;
+  return { chords, lyrics };
+}
+
+function docsMeasureRow(bars, width, beats) {
+  const measures = bars.map(({ bar }) => docsMeasure(bar, width, beats));
+  const lines = kind => Array.from({
+    length: Math.max(1, ...measures.map(measure => measure[kind].length))
+  }, (_, index) => {
+    const columns = measures.map(measure => {
+      const text = measure[kind][index] ?? '';
+      return text + ' '.repeat(width - charCount(text)) + barline;
+    });
+    const text = escape(columns.join(' '));
+    return kind === 'chords' ? '<strong>' + text + '</strong>' : text;
+  });
+  return '<pre style="font-family:Courier New,monospace;font-size:11pt">' +
+    [...lines('chords'), ...lines('lyrics')].join('\n') + '</pre>';
 }
 
 export function docsHtml(sheet) {
   const written = parseChart(sheet.chart).rows;
   const beats = meterBeats(sheet.meter);
-  const rows = chartDisplayRows(written, sheet.barsPerRow).map(row => {
-    if (row.section) {
-      const { heading, passes } = row.section;
-      const label = passes ? heading + ' ×' + passes : heading;
-      return '<h2>' + escape(label) + '</h2>';
-    }
-    return docsLinePairs(row.bars, beats).map(([chords, lyrics]) =>
-      '<pre style="font-family:Courier New,monospace;font-size:11pt"><strong>' + escape(chords) +
-      '</strong>\n' + escape(lyrics) + '</pre>').join('');
+  const sections = [{ rows: [] }];
+  for (const item of chartDisplayRows(written, sheet.barsPerRow)) {
+    if (item.section) sections.push({ heading: item.section, rows: [] });
+    else sections.at(-1).rows.push(item.bars);
+  }
+  const rows = sections.map(section => {
+    const heading = section.heading;
+    const label = heading ? '<h2>' + escape(heading.passes ? heading.heading + ' ×' + heading.passes : heading.heading) + '</h2>' : '';
+    const columns = Math.min(4, Math.max(1, ...section.rows.map(row => row.length)));
+    const width = Math.floor((docsLineWidth - (columns - 1)) / columns) - barline.length;
+    return label + section.rows.map(row => {
+      let html = '';
+      for (let start = 0; start < row.length; start += columns) {
+        html += docsMeasureRow(row.slice(start, start + columns), width, beats);
+      }
+      return html;
+    }).join('');
   }).join('');
   return '<!doctype html><html lang="fi"><head><meta charset="UTF-8"></head><body><h1>' +
     escape(sheet.title) + '</h1><p>' + escape(sheet.bpm + ' BPM · ' + sheet.meter) + '</p>' + rows + '</body></html>';
