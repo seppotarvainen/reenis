@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chartDraft } from '../dist/chart-edit.mjs';
-import { synchronizeSectionChords } from '../dist/section-links.mjs';
+import { cycleChords, synchronizeSectionChords } from '../dist/section-links.mjs';
 
 const makeDraft = bars => chartDraft(
   '# A\n<!-- reenis:tag "A" -->\n| [Dm] | [A] | [C] | [G] |\n' +
@@ -24,4 +24,18 @@ test('updating other sections still copies only the matching measures', () => {
   const rows = makeDraft(7);
   assert.equal(synchronizeSectionChords(rows, rows[0], 4), 1);
   assert.deepEqual(rows[3].bars.map(bar => bar.chords[0].name), ['Dm', 'A', 'C', 'G', 'F', 'F', 'F']);
+});
+
+test('cycles explicitly selected, overlapping ranges without changing lyrics or chord beats', () => {
+  const bars = [
+    { text: '', chords: [{ name: 'Dm', beat: 3 }] },
+    { text: 'Sana', chords: [{ name: 'A', beat: 2 }], lyricTiming: [{ at: 0, beat: 1 }] },
+    { text: 'Toinen', chords: [] },
+    { text: 'Kolmas', chords: [] }
+  ];
+  cycleChords(bars.slice(0, 2), bars.slice(1), 4);
+  assert.deepEqual(bars.map(bar => [bar.chords[0].name, bar.chords[0].beat]),
+    [['Dm', 3], ['Dm', 3], ['A', 2], ['Dm', 3]]);
+  assert.equal(bars[1].text, 'Sana');
+  assert.deepEqual(bars[1].lyricTiming, [{ at: 0, beat: 1 }]);
 });

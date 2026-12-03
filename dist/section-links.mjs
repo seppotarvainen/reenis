@@ -68,19 +68,23 @@ export function synchronizeSectionChords(rows, heading, beats, target) {
   if (!source) return 0;
   const sourceBars = sectionContent(rows, source).flatMap(row => row.bars);
   if (!sourceBars.length) return 0;
-  const progressions = sourceBars.map(bar => bar.chords.map((chord, index) => ({
-    name: chord.name, at: 0, beat: chordBeatInBar(bar, chord, index, beats)
-  })));
   let updated = 0;
   for (const section of matchingSections(sections, heading)) {
     if (target && section.heading !== target) continue;
     const targetBars = sectionContent(rows, section).flatMap(row => row.bars);
-    const count = target ? targetBars.length : Math.min(targetBars.length, progressions.length);
-    if (!count) continue;
-    for (let i = 0; i < count; i++) {
-      targetBars[i].chords = structuredClone(progressions[i % progressions.length]);
-    }
+    if (!targetBars.length) continue;
+    cycleChords(sourceBars, target ? targetBars : targetBars.slice(0, sourceBars.length), beats);
     updated++;
   }
   return updated;
+}
+
+export function cycleChords(source, destination, beats) {
+  if (!source.length) return;
+  const chords = source.map(bar => bar.chords.map((chord, index) => ({
+    name: chord.name, at: 0, beat: chordBeatInBar(bar, chord, index, beats)
+  })));
+  destination.forEach((bar, index) => {
+    bar.chords = structuredClone(chords[index % chords.length]);
+  });
 }

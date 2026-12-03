@@ -2,7 +2,7 @@ import { parseChart, chartDisplayRows, chartDisplayColumns, meterBeats, beatAtPo
   maxSectionPasses, sectionPasses } from './chart.mjs';
 import { fitLyricTrack } from './lyric-layout.mjs';
 import { sectionRanges, linkedSections, sectionContent, insertSection, synchronizeSection,
-  matchingSections, synchronizeSectionChords } from './section-links.mjs';
+  matchingSections, synchronizeSectionChords, cycleChords } from './section-links.mjs';
 
 const blank = () => ({ text: '', chords: [] });
 
@@ -186,14 +186,20 @@ export class ChartEditor {
     this.sectionPickers = [];
   }
 
-  open(source, meter = '4/4', barsPerRow) {
+  open(source, meter = '4/4', barsPerRow, draft) {
     this.lyricSelection = null;
+    this.cycle = null;
     this.beats = meterBeats(meter);
     this.barsPerRow = barsPerRow;
     this.original = source;
     this.rows = chartDraft(source);
     if (!this.rows.some(row => row.bars?.length)) this.rows.push({ bars: [blank()] });
     this.initial = chartSource(this.rows, this.beats);
+    if (draft) this.rows = draft;
+  }
+
+  get draftRows() {
+    return this.rows.map(({ input, ...row }) => row);
   }
 
   get source() {
@@ -211,6 +217,43 @@ export class ChartEditor {
     button.textContent = label;
     button.onclick = action;
     return button;
+  }
+
+  setChordCycle(active) {
+    this.cycle = active ? [] : null;
+    this.render();
+    this.root.querySelector('.edit-cycle-bar')?.focus();
+  }
+
+  renderChordCycle() {
+    const active = this.cycle !== null;
+    const steps = ['Valitse lähdealueen ensimmäinen tahti.', 'Valitse lähdealueen viimeinen tahti.',
+      'Valitse kohdealueen ensimmäinen tahti.', 'Valitse kohdealueen viimeinen tahti.',
+      'Käytä sointukiertoa valitulla kohdealueella.'];
+    const chosen = this.cycle?.length ?? 0;
+    document.getElementById('chart-cycle-panel').hidden = !active;
+    document.getElementById('chart-cycle').setAttribute('aria-pressed', active);
+    document.getElementById('chart-cycle').disabled = this.boxes.size === 0;
+    document.getElementById('chart-cycle-note').textContent = active ? steps[chosen] : '';
+    document.getElementById('chart-cycle-apply').disabled = chosen !== 4;
+    if (!active) return;
+    const inRange = (index, start, end = start) => index >= Math.min(start, end) && index <= Math.max(start, end);
+    const [a, b, c, d] = this.cycle;
+    for (const [index, box] of [...this.boxes.values()].entries()) {
+      box.frame.classList.toggle('cycle-source', inRange(index, a, b));
+      box.frame.classList.toggle('cycle-target', inRange(index, c, d));
+    }
+  }
+
+  applyChordCycle() {
+    if (this.cycle?.length !== 4) return;
+    const bars = [...this.boxes.keys()];
+    const [a, b, c, d] = this.cycle;
+    const range = (start, end) => bars.slice(Math.min(start, end), Math.max(start, end) + 1);
+    cycleChords(range(a, b), range(c, d), this.beats);
+    this.setChordCycle(false);
+    document.getElementById('chart-cycle').focus();
+    document.getElementById('chart-edit-status').textContent = 'Sointukierto kopioitu kohdealueelle.';
   }
 
   focusBar(bar, start = 0) {
@@ -238,6 +281,7 @@ export class ChartEditor {
         const { section: row, index } = item;
         const section = document.createElement('div');
         section.className = 'edit-section';
+        section.inert = this.cycle !== null;
         section.append(this.sectionPicker(index, 'Lisää osio ennen'));
         const input = document.createElement('input');
         input.className = 'edit-heading';
@@ -247,6 +291,7 @@ export class ChartEditor {
         input.oninput = () => {
           row.heading = input.value;
           this.refreshSectionActions();
+          this.onChange?.();
         };
         input.onkeydown = event => {
           if (event.key !== 'Enter') return;
@@ -264,6 +309,7 @@ export class ChartEditor {
         tag.oninput = () => {
           row.tag = tag.value;
           this.refreshSectionActions();
+          this.onChange?.();
         };
         const repeatLabel = document.createElement('label');
         repeatLabel.className = 'edit-repeat';
@@ -279,6 +325,7 @@ export class ChartEditor {
           if (repeat.value && repeat.validity.valid) {
             row.passes = repeat.valueAsNumber;
             this.refreshSectionActions();
+            this.onChange?.();
           }
         };
         repeat.onchange = () => { repeat.value = String(sectionPasses(row.passes)); };
@@ -309,13 +356,17 @@ export class ChartEditor {
       for (const { bar, row } of item.bars) line.append(this.makeBar(row, bar, ++number));
       this.root.append(line);
     }
-    this.root.append(this.sectionPicker(this.rows.length, 'Lisää osio loppuun'));
+    const addSection = this.sectionPicker(this.rows.length, 'Lisää osio loppuun');
+    addSection.inert = this.cycle !== null;
+    this.root.append(addSection);
     this.refreshSectionActions();
     this.root.scrollTop = scroll;
     for (const [bar, box] of this.boxes) {
       this.layoutLyrics(bar, box);
       this.layoutChords(bar, box);
     }
+    this.renderChordCycle();
+    this.onChange?.();
   }
 
   sectionPicker(index, label) {
@@ -470,6 +521,7 @@ export class ChartEditor {
       }
       this.layoutChords(bar, box);
       this.refreshSectionActions();
+      this.onChange?.();
     };
     input.onkeydown = event => {
       if (event.key === ' ' && input.selectionStart === input.selectionEnd && bar.text[input.selectionStart - 1] === '|') {
@@ -546,6 +598,17 @@ export class ChartEditor {
       toggle.focus();
     };
     frame.append(track, input, mirror, add, edge, placement);
+    if (this.cycle !== null) {
+      for (const child of frame.children) child.inert = true;
+      const select = this.control(String(number), 'edit-cycle-bar', () => {
+        if (this.cycle.length >= 4) return;
+        this.cycle.push(number - 1);
+        this.renderChordCycle();
+        if (this.cycle.length === 4) document.getElementById('chart-cycle-apply').focus();
+      });
+      select.setAttribute('aria-label', 'Valitse tahti ' + number);
+      frame.append(select);
+    }
     return frame;
   }
 
@@ -626,6 +689,7 @@ export class ChartEditor {
     this.layoutLyrics(bar, box);
     this.layoutChords(bar, box);
     this.refreshSectionActions();
+    this.onChange?.();
     return true;
   }
 

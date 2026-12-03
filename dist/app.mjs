@@ -95,6 +95,11 @@ let quickForm = null;
 let savingQuick = false;
 let seekClick;
 const visualEditor = new ChartEditor($('chart-edit-sheet'), $('chord-dialog'));
+visualEditor.onChange = rememberChartDraft;
+let chartDraftBase = '';
+let chartDraftSnapshot = '';
+let chartDraftChanged = false;
+let chartDraftStored = true;
 let editMode = 'edit';
 let importDraft = null;
 let waitingRestore = null;
@@ -1265,12 +1270,49 @@ async function saveQuickEdit(edit, value) {
   }
 }
 
+const chartDraftKey = id => 'reenis.chart-draft.v1:' + id;
+
+function renderChartDraftStatus() {
+  $('chart-draft-discard').hidden = !chartDraftChanged;
+  $('chart-reconnect').hidden = song.id === 'demo' || drive.connected;
+  $('chart-draft-status').textContent = !chartDraftChanged ? '' :
+    !chartDraftStored ? 'Luonnosta ei voitu tallentaa selaimeen. Pidä editori auki.' :
+    chartDraftBase !== song.chart ? 'Paikallinen luonnos on tallessa. Drive-versio on muuttunut.' :
+    'Luonnos tallessa tässä selaimessa.';
+}
+
+function rememberChartDraft() {
+  if (!editingChart) return;
+  const rows = visualEditor.draftRows;
+  const snapshot = JSON.stringify(rows);
+  if (snapshot === chartDraftSnapshot && chartDraftStored) return;
+  chartDraftSnapshot = snapshot;
+  chartDraftChanged = true;
+  try {
+    localStorage.setItem(chartDraftKey(song.id), JSON.stringify({ base: chartDraftBase, rows }));
+    chartDraftStored = true;
+  } catch {
+    chartDraftStored = false;
+  }
+  renderChartDraftStatus();
+}
+
+function clearChartDraft() {
+  try { localStorage.removeItem(chartDraftKey(song.id)); } catch { /* browser storage is unavailable */ }
+}
+
 function setChartEditing(active) {
   if (active) {
     if ($('edit').disabled || editingChart || starting || tempoJob) return;
     closeQuickEdit();
     pauseLocal();
-    visualEditor.open(song.chart, song.meter, song.barsPerRow);
+    const stored = readLocal(chartDraftKey(song.id));
+    const draft = typeof stored?.base === 'string' && Array.isArray(stored.rows) ? stored : null;
+    chartDraftBase = draft?.base ?? song.chart;
+    visualEditor.open(song.chart, song.meter, song.barsPerRow, draft?.rows);
+    chartDraftSnapshot = JSON.stringify(visualEditor.draftRows);
+    chartDraftChanged = Boolean(draft);
+    chartDraftStored = true;
   } else {
     visualEditor.closeBarMenu?.();
   }
@@ -1290,6 +1332,7 @@ function setChartEditing(active) {
   if (mixer) mixer.inert = active;
   if (active) {
     visualEditor.render();
+    renderChartDraftStatus();
     $('chart-save').focus();
   } else {
     renderRoom();
@@ -1308,10 +1351,14 @@ async function saveVisualChart() {
   $('chart-edit-error').textContent = '';
   try {
     const text = visualEditor.source;
+    if (chartDraftBase !== song.chart && text !== song.chart &&
+        !confirm('Sointusivu on muuttunut Drivessa. Korvataanko sen nykyinen sisältö tällä paikallisella luonnoksella?')) return;
     if (text !== song.chart || song.folder && !songStorage.sheetFile) await saveChart(text);
+    clearChartDraft();
     setChartEditing(false);
   } catch (error) {
     $('chart-edit-error').textContent = friendlyError(error);
+    renderChartDraftStatus();
   } finally {
     savingChart = false;
     $('chart-save').disabled = false;
@@ -1583,6 +1630,7 @@ function renderLibrary() {
 }
 
 function showSongSelection(selection, tracks = []) {
+  if (editingChart) setChartEditing(false);
   loadJob?.abort();
   loadJob = null;
   cancelAnimationFrame(frame);
@@ -1633,6 +1681,7 @@ function setSongLoadStatus(message = '') {
 
 async function openSong(folder, promptIfMissing = true) {
   if (!drive.connected) return showDrive();
+  if (editingChart) setChartEditing(false);
   loadJob?.abort();
   const job = new AbortController();
   loadJob = job;
@@ -2205,6 +2254,7 @@ async function authorize(extended = false) {
     if (((root || song.folder) && !$('drive-error').textContent) || returnToRoom) {
       $('drive-dialog').close();
       waitingRestore?.();
+      if (editingChart) renderChartDraftStatus();
       if (returnToRoom) { returnToRoom = false; showEnsemble(); }
     }
   } catch (error) { $('drive-error').textContent = friendlyError(error); }
@@ -2462,7 +2512,19 @@ $('chart-import-form').onsubmit = async event => {
 };
 $('timing').onclick = () => { if (canEditSettings()) openEditor('edit'); };
 $('chart-save').onclick = saveVisualChart;
-$('chart-cancel').onclick = () => setChartEditing(false);
+$('chart-cancel').onclick = () => {
+  if (chartDraftStored || confirm('Luonnosta ei ole saatu tallennettua selaimeen. Suljetaanko silti?')) setChartEditing(false);
+};
+$('chart-draft-discard').onclick = () => {
+  if (savingChart || !confirm('Hylätäänkö tämän biisin paikallinen sointusivuluonnos?')) return;
+  clearChartDraft();
+  setChartEditing(false);
+};
+$('chart-reconnect').onclick = () => showDrive();
+$('chart-cycle').onclick = () => {
+  if (!savingChart) visualEditor.setChordCycle(visualEditor.cycle === null);
+};
+$('chart-cycle-apply').onclick = () => { if (!savingChart) visualEditor.applyChordCycle(); };
 $('play').onclick = () => togglePlay();
 $('restart').onclick = () => seek(player.loop?.start ?? 0);
 $('loop-start').onclick = () => setLoopPoint('start');
