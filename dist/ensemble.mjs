@@ -38,6 +38,16 @@ export async function bandSessionFile(drive, root, initial) {
   return file;
 }
 
+export async function activeBandSession(drive, root) {
+  const file = await bandSessionFile(drive, root);
+  if (!file) return null;
+  const signal = readSignal(await (await drive.media(file, AbortSignal.timeout(6000), true)).json());
+  const modified = Date.parse(file.modifiedTime ?? '');
+  const age = Date.now() - (Number.isFinite(modified) ? modified : signal.sentAt);
+  if (signal.command.mode === 'ended' || Math.abs(age) > 20000) return null;
+  return { id: file.id, songId: signal.song.id };
+}
+
 const kind = 'reenis-yhteissoitto';
 const fileId = /^[A-Za-z0-9_-]{10,160}$/;
 export const leadTime = 6500;

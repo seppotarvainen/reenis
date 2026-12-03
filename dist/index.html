@@ -19,7 +19,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-icon" data-icon="pulse"></span><strong>reenis<span>.</span></strong></div>
+    <button class="brand home-brand" id="home-button" type="button" aria-label="Reeniksen etusivu"><span class="brand-icon" data-icon="pulse"></span><strong>reenis<span>.</span></strong></button>
     <div class="header-actions">
       <button class="button small" id="ensemble-button" aria-haspopup="dialog"><span data-icon="ensemble"></span>Yhteissoitto</button>
       <button class="button small" id="library-button" aria-haspopup="dialog"><span data-icon="library"></span>Biisikirjasto</button>
@@ -27,7 +27,21 @@
       <button class="icon-button" id="help-button" type="button" aria-label="Käyttöohje" title="Käyttöohje" aria-haspopup="dialog">?</button>
     </div>
   </header>
-  <main id="workspace">
+  <main id="home">
+    <section class="home-intro" id="home-intro" aria-labelledby="home-title">
+      <div class="home-hero">
+        <span class="home-mark" data-icon="pulse" aria-hidden="true"></span>
+        <h1 id="home-title">reenis<span>.</span></h1>
+        <p>Treenaa bändin biisejä omassa tahdissasi. Soita raitojen mukana, seuraa sointuja tai nuotteja ja liity bändin yhteissoittoon.</p>
+        <div class="home-actions">
+          <button class="button primary" id="home-drive" type="button"><span data-icon="drive"></span><span id="home-drive-label">Yhdistä Drive</span></button>
+          <a class="button" id="home-demo" href="#demo">Kokeile demoa</a>
+        </div>
+      </div>
+    </section>
+    <section class="home-library" id="home-library" aria-labelledby="library-title" hidden></section>
+  </main>
+  <main id="workspace" hidden>
     <div class="song-heading">
       <div class="song-identity"><h1 id="song-title"></h1><div id="song-meta" class="song-meta"></div></div>
       <div class="song-actions">
@@ -183,8 +197,8 @@
     </div>
   </dialog>
   <dialog id="library" aria-labelledby="library-title">
-    <div class="library-panel">
-      <div class="dialog-head"><h2 id="library-title">Biisikirjasto</h2><div class="header-actions"><button class="button small" id="new-song"><span data-icon="plus"></span>Tuo biisi</button><button type="button" class="icon-button" data-close="library" aria-label="Sulje" data-icon="close"></button></div></div>
+    <div class="library-panel" id="library-panel">
+      <div class="dialog-head"><h2 id="library-title">Biisikirjasto</h2><div class="header-actions"><button class="button small" id="new-song"><span data-icon="plus"></span>Tuo biisi</button><button type="button" class="icon-button" id="library-close" data-close="library" aria-label="Sulje" data-icon="close"></button></div></div>
       <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="Hae biisiä…" aria-label="Hae biisiä"></label>
       <p class="side-label" id="library-label">Demo</p>
       <nav id="songs" aria-label="Biisit"></nav>

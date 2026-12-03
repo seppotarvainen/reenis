@@ -1,6 +1,7 @@
 import { quickChartSource, dragQuickChord } from './chart-quick.mjs';
 import { ChartEditor } from './chart-edit.mjs';
-import { DriveSession, SessionTakenError, bandSessionFile, SESSION_NAME, projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
+import { DriveSession, SessionTakenError, bandSessionFile, activeBandSession, SESSION_NAME,
+  projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
 import { loopRange, trackIcons, trackColors, trackAppearance, chartPosition, beatPulse,
@@ -231,6 +232,7 @@ function renderRoom() {
       : 'Yhdistä Google Drive, jotta voit aloittaa session tai liittyä kutsulinkillä.';
   }
   $('library-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
+  $('home-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
   $('drive-button').disabled = savingQuick || trackSaving || Boolean(room);
   $('ensemble-button').disabled = savingQuick || trackSaving;
   $('edit').disabled = !canEditSong() || !canEditChart();
@@ -317,7 +319,7 @@ async function createRoom() {
   }
 }
 
-async function joinRoom(id) {
+async function joinRoom(id, canJoin = () => true) {
   if (!id || roomBusy || room) return;
   if (!drive.connected) {
     inviteId = id;
@@ -334,6 +336,10 @@ async function joinRoom(id) {
   renderRoom();
   try {
     await next.join(id);
+    if (!canJoin()) {
+      next.close();
+      return;
+    }
     if (next.signal.command.mode === 'ended') throw new Error('Ohjaaja on lopettanut tämän session.');
     room = next;
     setGuestTracks(player.tracks);
@@ -417,11 +423,13 @@ function songRouteFromUrl() {
   return path || id ? { ...path, id } : null;
 }
 
-function updateSongUrl(folder) {
+function updateSongUrl(folder, { hash, push = false } = {}) {
   const url = new URL(location.href);
   const path = songPath(url);
   const parentId = folder?.parents?.includes(root?.id) ? root.id : folder?.parents?.[0] ?? root?.id;
   url.searchParams.delete('biisi');
+  if (hash !== undefined) url.hash = hash;
+  else if (folder && url.hash === '#demo') url.hash = '';
   if (folder && validDriveId(parentId) && url.protocol !== 'file:') {
     const slug = songSlug(folder.name);
     const base = path?.base ?? new URL('.', url).pathname;
@@ -433,7 +441,7 @@ function updateSongUrl(folder) {
     if (path) url.pathname = path.base;
     if (folder) url.searchParams.set('biisi', folder.id);
   }
-  if (url.href !== location.href) history.replaceState(null, '', url);
+  if (url.href !== location.href) history[push ? 'pushState' : 'replaceState'](null, '', url);
 }
 
 async function pickRoom() {
@@ -1315,7 +1323,7 @@ function setChartEditing(active) {
   $('chart-edit-controls').hidden = !active;
   $('chart-edit-error').textContent = '';
   $('chart-edit-status').textContent = '';
-  for (const id of ['library-button', 'drive-button', 'ensemble-button', 'lyrics-view', 'score-view', 'performance']) {
+  for (const id of ['home-button', 'library-button', 'drive-button', 'ensemble-button', 'lyrics-view', 'score-view', 'performance']) {
     $(id).disabled = active;
   }
   const transport = document.querySelector('.player');
@@ -1579,11 +1587,11 @@ function renderSong() {
 }
 
 function renderLibrary() {
+  renderPage();
   $('drive-label').textContent = drive.connected ? (root?.name || 'Drive yhdistetty') : 'Yhdistä Drive';
   $('library-label').textContent = root?.name ?? (drive.connected ? 'Google Drive' : 'Demo');
   const term = $('search').value.trim().toLocaleLowerCase('fi');
-  const entries = drive.connected ? library : [...library, demo];
-  const matches = entries.filter(entry => entry.title.toLocaleLowerCase('fi').includes(term));
+  const matches = library.filter(entry => entry.title.toLocaleLowerCase('fi').includes(term));
   $('songs').replaceChildren();
   for (const entry of matches) {
     const button = el('button', 'song-item');
@@ -1593,8 +1601,7 @@ function renderLibrary() {
     if (entry.id === song.id) button.setAttribute('aria-current', 'page');
     button.onclick = () => {
       $('library').close();
-      if (entry.id === 'demo') openDemo();
-      else void openSong(entry.folder);
+      void openSong(entry.folder);
     };
     $('songs').append(button);
   }
@@ -1621,6 +1628,21 @@ function renderLibrary() {
   }
 }
 
+function renderPage() {
+  const home = !song.id && !loadJob;
+  const onLibrary = home && drive.connected && Boolean(root);
+  const destination = onLibrary ? $('home-library') : $('library');
+  const panel = $('library-panel');
+  if (panel.parentElement !== destination) destination.append(panel);
+  $('home').hidden = !home;
+  $('workspace').hidden = home;
+  $('home-intro').hidden = onLibrary;
+  $('home-library').hidden = !onLibrary;
+  $('library-close').hidden = onLibrary;
+  $('home-drive-label').textContent = drive.connected ? 'Valitse Drive-kansio' : 'Yhdistä Drive';
+  document.body.classList.toggle('landing', home && !onLibrary);
+}
+
 function showSongSelection(selection, tracks = []) {
   if (editingChart) setChartEditing(false);
   loadJob?.abort();
@@ -1634,14 +1656,21 @@ function showSongSelection(selection, tracks = []) {
 }
 
 let demoBuffers;
-function openDemo() {
-  if (drive.connected) return;
-  updateSongUrl(null);
+function openDemo(push = false) {
+  updateSongUrl(null, { hash: '#demo', push });
   if (!demoBuffers) {
     try { demoBuffers = demoTracks(player.context()); }
     catch { demoBuffers = []; notify('Selain ei tue reenis-soittimen ääntä.'); }
   }
   showSongSelection(demo, demoBuffers);
+}
+
+function openHome(push = false) {
+  if (room?.role === 'guest') leaveRoom();
+  if (document.body.classList.contains('performance')) setPerformance(false);
+  updateSongUrl(null, { hash: '', push });
+  $('search').value = '';
+  showSongSelection(emptySong);
 }
 
 async function refreshLibrary() {
@@ -1661,7 +1690,7 @@ async function selectedRoot(folder) {
   importDraft = null;
   library = [];
   writeLocal(folderKey, { id: root.id, key: root.resourceKey || drive.keys.get(root.id) });
-  showSongSelection(emptySong);
+  if (location.hash !== '#demo') showSongSelection(emptySong);
   await refreshLibrary();
 }
 
@@ -1677,6 +1706,7 @@ async function openSong(folder, promptIfMissing = true) {
   loadJob?.abort();
   const job = new AbortController();
   loadJob = job;
+  renderPage();
   if (room?.role === 'guest') stopGuestAudio();
   const title = songTitle(folder.name);
   setSongLoadStatus('Ladataan biisiä ' + title + '…');
@@ -2225,6 +2255,22 @@ async function restoreDriveSelection() {
   await restoreSongFromUrl();
   renderLibrary();
   renderDriveDialog();
+  void openDefaultSession();
+}
+
+async function openDefaultSession() {
+  const selected = root;
+  const eligible = () => selected && selected === root && drive.connected && !song.id && !loadJob &&
+    !room && !inviteId && !songRouteFromUrl() && location.hash !== '#demo';
+  if (!eligible()) return;
+  try {
+    const active = await activeBandSession(drive, selected);
+    if (!active || !eligible() || !library.some(entry => entry.id === active.songId)) return;
+    await joinRoom(active.id, eligible);
+    if (room?.role === 'guest' && room.id === active.id && !song.id) await openRoomSong();
+  } catch {
+    // The library stays available if the session file is missing or inaccessible.
+  }
 }
 
 async function authorize(extended = false) {
@@ -2239,7 +2285,7 @@ async function authorize(extended = false) {
   try {
     $('drive-error').textContent = '';
     await drive.authorize(config.clientId, extended);
-    if (song.id === 'demo') showSongSelection(emptySong);
+    if (song.id === 'demo') openHome();
     renderDriveDialog();
     renderLibrary();
     await restoreDriveSelection();
@@ -2362,9 +2408,17 @@ $('ensemble-copy').onclick = async () => {
   catch { field.focus(); field.select(); }
 };
 $('drive-button').onclick = () => showDrive();
+$('home-drive').onclick = () => showDrive();
+$('home-button').onclick = () => openHome(true);
+$('home-demo').onclick = event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openDemo(true);
+};
 $('library-button').onclick = () => {
   renderLibrary();
-  $('library').showModal();
+  if ($('home-library').hidden) $('library').showModal();
+  else $('search').focus();
   refreshLibrary().catch(error => notify(friendlyError(error)));
 };
 $('new-song').onclick = () => { $('library').close(); beginImport(); };
@@ -2615,6 +2669,7 @@ $('pick-root').onclick = async () => {
     if (!item) return showDrive();
     await selectedRoot(await drive.get(item.id));
     await restoreSongFromUrl();
+    void openDefaultSession();
     notify('Drive-kansio yhdistetty.');
   } catch (error) { setDriveError(error); }
 };
@@ -2635,7 +2690,7 @@ $('disconnect').onclick = () => {
   library = [];
   importDraft = null;
   waitingRestore = null;
-  openDemo();
+  openHome();
   renderDriveDialog();
 };
 
@@ -2680,8 +2735,8 @@ new ResizeObserver(() => {
   fitLyricTracks($('score'));
 }).observe($('score'));
 const connected = drive.restoreAuthorization(config.clientId);
-if (connected || songRouteFromUrl()) showSongSelection(emptySong);
-else openDemo();
+if (location.hash === '#demo') openDemo();
+else showSongSelection(emptySong);
 if (location.hash === '#nuotit') setSongView(true);
 inviteId = roomId(new URLSearchParams(location.hash.slice(1)).get('yhteissoitto') ?? '');
 if (connected) {
@@ -2689,3 +2744,14 @@ if (connected) {
     if (inviteId) showEnsemble();
   });
 } else if (inviteId) showEnsemble();
+
+window.addEventListener('popstate', () => {
+  if (room?.role === 'lead' || savingChart || savingQuick || trackSaving) return;
+  if (room?.role === 'guest') leaveRoom();
+  if (document.body.classList.contains('performance')) setPerformance(false);
+  if (location.hash === '#demo') openDemo();
+  else {
+    showSongSelection(emptySong);
+    void restoreDriveSelection();
+  }
+});
