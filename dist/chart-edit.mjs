@@ -1,5 +1,5 @@
 import { parseChart, chartDisplayRows, chartDisplayColumns, meterBeats, beatAtPoint, chordBeat, chordBeatInBar, lyricPieces, normalizeLyricTiming,
-  maxSectionPasses, sectionPasses } from './chart.mjs';
+  maxSectionPasses, sectionPasses, parseRepeatLyrics, formatRepeatLyrics, validMeter, barMeters } from './chart.mjs';
 import { fitLyricTrack } from './lyric-layout.mjs';
 import { sectionRanges, linkedSections, sectionContent, insertSection, synchronizeSection,
   matchingSections, synchronizeSectionChords, cycleChords } from './section-links.mjs';
@@ -10,9 +10,11 @@ export function chartDraft(source) {
   return parseChart(source).rows.map(row => 'heading' in row ? { heading: row.heading,
     ...(row.tag ? { tag: row.tag } : {}), ...(row.link ? { link: row.link } : {}),
     ...(row.passes ? { passes: row.passes } : {}) } : {
-    bars: row.bars.map(({ words, lyricTiming }) => {
+    bars: row.bars.map(({ words, lyricTiming, lyricVariants, meter }) => {
       const bar = blank();
+      if (meter) bar.meter = meter;
       if (lyricTiming) bar.lyricTiming = lyricTiming;
+      if (lyricVariants) bar.lyricVariants = lyricVariants;
       for (const word of words) {
         if (word.chord) bar.chords.push({ name: word.chord, at: bar.text.length, ...(word.beat === undefined ? {} : { beat: word.beat }) });
         bar.text += word.text;
@@ -22,8 +24,9 @@ export function chartDraft(source) {
   });
 }
 
-export function chartSource(rows, beats = 4) {
+export function chartSource(rows, meter = '4/4') {
   const sections = sectionRanges(rows);
+  const meters = barMeters(rows, typeof meter === 'number' ? meter + '/4' : meter);
   return rows.map(row => {
     if ('heading' in row) {
       const group = linkedSections(sections, row);
@@ -35,9 +38,11 @@ export function chartSource(rows, beats = 4) {
     }
     const timing = [];
     const bars = row.bars.map((bar, index) => {
+      const beats = meterBeats(meters.get(bar));
+      const marker = bar.meter ? '{' + bar.meter + '} ' : '';
       const chords = [...bar.chords].sort((a, b) => a.at - b.at);
       const hasBeat = chords.some(chord => chord.beat !== undefined);
-      const needsTiming = bar.lyricTiming || (hasBeat && (bar.text.trim() ||
+      const needsTiming = bar.lyricTiming || (hasBeat && (bar.text.trim() || bar.lyricVariants ||
         chords.some(chord => chord.beat !== undefined && !Number.isInteger(chord.beat * 2))));
       if (needsTiming) {
         timing[index] = { lyrics: normalizeLyricTiming(bar.text, bar.lyricTiming),
@@ -52,7 +57,7 @@ export function chartSource(rows, beats = 4) {
           spaced += ' '.repeat(spaces - previous) + '[' + name + ']';
           previous = spaces;
         }
-        return spaced + ' '.repeat(beats * 8 - previous);
+        return marker + spaced + ' '.repeat(beats * 8 - previous);
       }
       let result = '';
       let previous = 0;
@@ -60,12 +65,31 @@ export function chartSource(rows, beats = 4) {
         result += bar.text.slice(previous, chord.at) + '[' + chord.name + ']';
         previous = chord.at;
       }
-      return result + bar.text.slice(previous);
+      return marker + formatRepeatLyrics(result + bar.text.slice(previous), bar.lyricVariants);
     });
     // Outer barlines distinguish an empty edge measure from a separator.
     const line = bars.length === 1 && !bars[0].trim() ? '|' : '| ' + bars.join(' | ') + ' |';
     return line + (timing.length ? '\n<!-- reenis:timing ' + JSON.stringify(timing) + ' -->' : '');
   }).join('\n');
+}
+
+export function setBarMeter(rows, bar, meter, scope, defaultMeter) {
+  const bars = rows.flatMap(row => row.bars ?? []);
+  const index = bars.indexOf(bar);
+  if (index < 0 || !validMeter(meter)) return;
+  const next = bars[index + 1];
+  if (scope === 'single' && next && !next.meter) {
+    const inherited = barMeters(rows, defaultMeter).get(next);
+    if (inherited !== meter) next.meter = inherited;
+  }
+  bar.meter = meter;
+}
+
+export function updateBarLyrics(bar, value) {
+  const versions = parseRepeatLyrics(value);
+  updateBarText(bar, versions?.text ?? value);
+  if (versions && Object.keys(versions.variants).length) bar.lyricVariants = versions.variants;
+  else delete bar.lyricVariants;
 }
 
 export function updateBarText(bar, value) {
@@ -113,9 +137,9 @@ function keepInstrumentalBeats(bar, beats) {
   });
 }
 
-export function moveChartChord(bar, chord, destination, { at = 0, beat }, beats) {
+export function moveChartChord(bar, chord, destination, { at = 0, beat }, beats, destinationBeats = beats) {
   keepInstrumentalBeats(bar, beats);
-  if (destination !== bar) keepInstrumentalBeats(destination, beats);
+  if (destination !== bar) keepInstrumentalBeats(destination, destinationBeats);
   bar.chords.splice(bar.chords.indexOf(chord), 1);
   destination.chords.push({ name: chord.name, at, beat });
 }
@@ -158,7 +182,7 @@ export class ChartEditor {
       const { bar, chord, position } = this.selected;
       if (chord) chord.name = name;
       else {
-        keepInstrumentalBeats(bar, this.beats);
+        keepInstrumentalBeats(bar, this.beatsFor(bar));
         bar.chords.push({ name, ...position });
       }
       this.dialog.close();
@@ -168,7 +192,7 @@ export class ChartEditor {
     this.chordInput.oninput = () => this.chordInput.setCustomValidity('');
     chordDialog.querySelector('[data-remove-chord]').onclick = () => {
       const { bar, chord } = this.selected;
-      keepInstrumentalBeats(bar, this.beats);
+      keepInstrumentalBeats(bar, this.beatsFor(bar));
       bar.chords.splice(bar.chords.indexOf(chord), 1);
       this.dialog.close();
       this.render();
@@ -189,12 +213,12 @@ export class ChartEditor {
   open(source, meter = '4/4', barsPerRow, draft) {
     this.lyricSelection = null;
     this.cycle = null;
-    this.beats = meterBeats(meter);
+    this.defaultMeter = meter;
     this.barsPerRow = barsPerRow;
     this.original = source;
     this.rows = chartDraft(source);
     if (!this.rows.some(row => row.bars?.length)) this.rows.push({ bars: [blank()] });
-    this.initial = chartSource(this.rows, this.beats);
+    this.initial = chartSource(this.rows, this.defaultMeter);
     if (draft) this.rows = draft;
   }
 
@@ -206,7 +230,11 @@ export class ChartEditor {
     if (this.rows.some(row => row.bars?.some(bar => bar.text.includes('|')))) {
       throw new Error('Paina välilyöntiä |-merkin jälkeen luodaksesi tahdin tai poista merkki.');
     }
-    const source = chartSource(this.rows, this.beats);
+    if (this.rows.some(row => row.bars?.some(bar =>
+      Object.values(bar.lyricVariants ?? {}).some(text => text.includes('|'))))) {
+      throw new Error('Poista tahtiviiva kertaussanoista. Jokaisella tahdilla on oma kenttä.');
+    }
+    const source = chartSource(this.rows, this.defaultMeter);
     return source === this.initial ? this.original : source;
   }
 
@@ -250,7 +278,7 @@ export class ChartEditor {
     const bars = [...this.boxes.keys()];
     const [a, b, c, d] = this.cycle;
     const range = (start, end) => bars.slice(Math.min(start, end), Math.max(start, end) + 1);
-    cycleChords(range(a, b), range(c, d), this.beats);
+    cycleChords(range(a, b), range(c, d), bar => this.beatsFor(bar));
     this.setChordCycle(false);
     document.getElementById('chart-cycle').focus();
     document.getElementById('chart-edit-status').textContent = 'Sointukierto kopioitu kohdealueelle.';
@@ -260,14 +288,59 @@ export class ChartEditor {
     const box = this.boxes.get(bar);
     if (!box) return;
     box.placement.hidden = true;
+    box.variants.hidden = true;
     box.input.hidden = false;
     box.input.focus();
-    box.input.setSelectionRange(start, start);
+    const offset = box.input.value.startsWith('@1: ') ? 4 : 0;
+    box.input.setSelectionRange(start + offset, start + offset);
+    this.layoutChords(bar, box);
     box.input.scrollIntoView({ block: 'nearest' });
+  }
+
+  beatsFor(bar) {
+    return meterBeats(this.meters.get(bar) ?? this.defaultMeter);
+  }
+
+  editMeter(bar) {
+    const dialog = document.getElementById('measure-meter-dialog');
+    const form = dialog.querySelector('form');
+    const { meter, scope } = form.elements;
+    meter.value = this.meters.get(bar);
+    meter.setCustomValidity('');
+    scope.value = 'following';
+    meter.oninput = () => meter.setCustomValidity('');
+    form.onsubmit = event => {
+      event.preventDefault();
+      const value = meter.value.trim();
+      if (!validMeter(value)) {
+        meter.setCustomValidity('Anna tahtilaji muodossa 3/4 tai 6/8.');
+        meter.reportValidity();
+        return;
+      }
+      setBarMeter(this.rows, bar, value, scope.value, this.defaultMeter);
+      dialog.close();
+      this.render();
+      this.focusBar(bar);
+    };
+    dialog.querySelector('[data-default-meter]').onclick = () => {
+      meter.value = this.defaultMeter;
+      meter.setCustomValidity('');
+      meter.focus();
+    };
+    const remove = dialog.querySelector('[data-remove-meter]');
+    remove.hidden = !bar.meter;
+    remove.onclick = () => {
+      delete bar.meter;
+      dialog.close();
+      this.render();
+      this.focusBar(bar);
+    };
+    dialog.showModal();
   }
 
   render() {
     this.closeBarMenu?.();
+    this.meters = barMeters(this.rows, this.defaultMeter);
     const scroll = this.root.scrollTop;
     this.root.replaceChildren();
     this.boxes.clear();
@@ -387,8 +460,11 @@ export class ChartEditor {
 
   refreshSectionActions() {
     const sections = sectionRanges(this.rows);
-    const keys = new Map(sections.map(section => [section.heading,
-      sectionPasses(section.heading.passes) + '\n' + chartSource(sectionContent(this.rows, section), this.beats)]));
+    const keys = new Map(sections.map(section => {
+      const meter = this.meters.get(this.rows[section.index + 1]?.bars?.[0]) ?? this.defaultMeter;
+      return [section.heading, sectionPasses(section.heading.passes) + '\n' +
+        chartSource(sectionContent(this.rows, section), meter)];
+    }));
     for (const picker of this.sectionPickers) {
       const seen = new Set();
       const sources = [];
@@ -439,7 +515,7 @@ export class ChartEditor {
   updateTaggedChords(heading, updateThis) {
     const source = updateThis ? matchingSections(sectionRanges(this.rows), heading)[0]?.heading : heading;
     if (!source) return;
-    const count = synchronizeSectionChords(this.rows, source, this.beats, updateThis ? heading : undefined);
+    const count = synchronizeSectionChords(this.rows, source, bar => this.beatsFor(bar), updateThis ? heading : undefined);
     if (!count) return;
     this.render();
     this.sectionControls.get(heading)?.[updateThis ? 'current' : 'others'].focus();
@@ -488,7 +564,8 @@ export class ChartEditor {
     track.className = 'edit-chord-track';
     const input = document.createElement('textarea');
     input.rows = 1;
-    input.value = bar.text;
+    input.value = formatRepeatLyrics(bar.text, bar.lyricVariants);
+    input.title = 'Kertaussanat samassa tahdissa: @1: Ensimmäiset sanat @2: Toiset sanat';
     input.placeholder = 'Kirjoita sanat';
     input.setAttribute('aria-label', 'Tahdin ' + number + ' sanat');
     const mirror = document.createElement('div');
@@ -496,14 +573,16 @@ export class ChartEditor {
     mirror.setAttribute('aria-hidden', 'true');
     const placement = document.createElement('div');
     placement.className = 'edit-lyric-placement';
-    placement.dataset.lyricSteps = this.beats * 4;
-    const box = { frame, track, input, mirror, placement };
+    placement.dataset.lyricSteps = this.beatsFor(bar) * 4;
+    const variants = document.createElement('div');
+    variants.className = 'edit-bar-variants';
+    const box = { frame, track, input, mirror, placement, variants };
     this.boxes.set(bar, box);
     input.oninput = () => {
       if (this.lyricSelection?.bar === bar) this.selectLyrics(null);
       const value = input.value.replace(/[\r\n]+/g, ' ');
       if (value !== input.value) input.value = value;
-      updateBarText(bar, value);
+      updateBarLyrics(bar, value);
       if (value.startsWith('# ')) {
         const index = row.bars.indexOf(bar);
         const heading = { heading: value.slice(2) };
@@ -524,7 +603,7 @@ export class ChartEditor {
       this.onChange?.();
     };
     input.onkeydown = event => {
-      if (event.key === ' ' && input.selectionStart === input.selectionEnd && bar.text[input.selectionStart - 1] === '|') {
+      if (event.key === ' ' && !parseRepeatLyrics(input.value) && input.selectionStart === input.selectionEnd && bar.text[input.selectionStart - 1] === '|') {
         event.preventDefault();
         const next = splitBar(bar, input.selectionStart - 1);
         row.bars.splice(row.bars.indexOf(bar) + 1, 0, next);
@@ -539,6 +618,7 @@ export class ChartEditor {
       }
     };
     input.onblur = () => {
+      input.value = formatRepeatLyrics(bar.text, bar.lyricVariants);
       this.layoutLyrics(bar, box);
       this.layoutChords(bar, box);
     };
@@ -548,7 +628,7 @@ export class ChartEditor {
       this.editChord(bar, null, { at, beat });
     };
     const add = this.control('+', 'edit-add-chord', () => this.editChord(bar, null,
-      bar.lyricTiming || !bar.text.trim() ? { at: 0, beat: 1 } : { at: input.selectionStart }));
+      bar.lyricTiming || !bar.text.trim() ? { at: 0, beat: 1 } : { at: Math.max(0, Math.min(bar.text.length, input.selectionStart - (input.value.startsWith('@1: ') ? 4 : 0))) }));
     add.title = 'Lisää sointu kohdistimen kohdalle';
     add.setAttribute('aria-label', add.title);
     const edge = document.createElement('div');
@@ -584,6 +664,7 @@ export class ChartEditor {
     menu.append(
       this.control('+ Ennen', 'button small', () => this.insertBar(row, row.bars.indexOf(bar))),
       this.control('+ Jälkeen', 'button small', () => this.insertBar(row, row.bars.indexOf(bar) + 1)),
+      this.control('Tahtilaji…', 'button small', () => { close(); this.editMeter(bar); }),
       this.control('Poista tahti', 'button small edit-delete-bar', () => this.removeBar(row, bar))
     );
     edge.append(toggle, menu);
@@ -597,7 +678,12 @@ export class ChartEditor {
       close();
       toggle.focus();
     };
-    frame.append(track, input, mirror, add, edge, placement);
+    if (bar.meter) {
+      const meter = this.control(bar.meter, 'edit-measure-meter', () => this.editMeter(bar));
+      meter.setAttribute('aria-label', 'Tahdin ' + number + ' tahtilaji ' + bar.meter);
+      frame.append(meter);
+    }
+    frame.append(track, input, mirror, add, edge, placement, variants);
     if (this.cycle !== null) {
       for (const child of frame.children) child.inert = true;
       const select = this.control(String(number), 'edit-cycle-bar', () => {
@@ -615,12 +701,20 @@ export class ChartEditor {
   layoutLyrics(bar, box) {
     const pieces = lyricPieces(bar);
     box.placement.replaceChildren();
-    const editing = !pieces.length || document.activeElement === box.input;
+    const alternatives = Object.entries(bar.lyricVariants ?? {});
+    const editing = (!pieces.length && !alternatives.length) || document.activeElement === box.input;
     box.placement.hidden = editing;
     box.input.hidden = !editing;
+    box.variants.hidden = editing || !alternatives.length;
+    box.variants.replaceChildren(...alternatives.map(([pass, words]) =>
+      this.control('@' + pass + ': ' + words, 'edit-variant-text', () => {
+        this.focusBar(bar, bar.text.length);
+        const end = box.input.value.length;
+        box.input.setSelectionRange(end, end);
+      })));
     if (editing) return;
     const cells = new Map();
-    const lastStep = this.beats * 4 - 1;
+    const lastStep = this.beatsFor(bar) * 4 - 1;
     const stepOf = piece => Math.min(lastStep, (piece.beat - 1) * 4);
     const steps = [...new Set(pieces.map(stepOf))].sort((a, b) => a - b);
     for (const step of steps) {
@@ -684,7 +778,7 @@ export class ChartEditor {
   }
 
   placeLyrics(bar, box, index, beat, selection) {
-    if (!moveLyricPieces(bar, index, beat, this.beats, selection)) return false;
+    if (!moveLyricPieces(bar, index, beat, this.beatsFor(bar), selection)) return false;
     box.input.value = bar.text;
     this.layoutLyrics(bar, box);
     this.layoutChords(bar, box);
@@ -718,10 +812,11 @@ export class ChartEditor {
         marker.remove();
         return;
       }
-      const requested = beatAtPoint(rect, pointer.clientX, this.beats, 4);
-      beat = pieces[index].beat + lyricShift(pieces, index, requested, this.beats, selection);
+      const beats = this.beatsFor(bar);
+      const requested = beatAtPoint(rect, pointer.clientX, beats, 4);
+      beat = pieces[index].beat + lyricShift(pieces, index, requested, beats, selection);
       box.placement.append(marker);
-      marker.style.left = ((beat - 1) / this.beats * 100) + '%';
+      marker.style.left = ((beat - 1) / beats * 100) + '%';
     };
     const finish = pointer => {
       if (pointer.pointerId !== pointerId) return;
@@ -742,9 +837,13 @@ export class ChartEditor {
 
   layoutChords(bar, box) {
     const { track, input, mirror } = box;
+    const beats = this.beatsFor(bar);
     track.replaceChildren();
     mirror.textContent = bar.text + '\u200b';
-    input.style.height = mirror.offsetHeight + 'px';
+    if (!input.hidden && parseRepeatLyrics(input.value)) {
+      input.style.height = 'auto';
+      input.style.height = input.scrollHeight + 'px';
+    } else input.style.height = mirror.offsetHeight + 'px';
     const range = document.createRange();
     const laneEnds = [];
     const width = track.clientWidth;
@@ -754,7 +853,7 @@ export class ChartEditor {
       const grid = document.createElement('div');
       grid.className = 'edit-beat-grid';
       grid.setAttribute('aria-hidden', 'true');
-      for (let beat = 1; beat <= this.beats; beat++) {
+      for (let beat = 1; beat <= beats; beat++) {
         const label = document.createElement('span');
         label.textContent = String(beat);
         grid.append(label);
@@ -763,9 +862,9 @@ export class ChartEditor {
     }
     const positions = bar.chords.map((chord, index) => {
       const beat = instrumental || chord.beat !== undefined || bar.lyricTiming
-        ? chordBeatInBar(bar, chord, index, this.beats) : undefined;
+        ? chordBeatInBar(bar, chord, index, beats) : undefined;
       const left = beat === undefined ? this.anchor(box, range, chord.at).left - mirror.getBoundingClientRect().left
-        : width * (beat - 1) / this.beats;
+        : width * (beat - 1) / beats;
       return { chord, beat, left };
     }).sort((a, b) => a.left - b.left);
     for (const { chord, beat, left } of positions) {
@@ -806,7 +905,7 @@ export class ChartEditor {
     const targetY = Math.min(rect.bottom - 1, Math.max(rect.top + 1, y));
     let best = Infinity;
     let target = { offset: 0, x: rect.left };
-    for (let offset = 0; offset <= box.input.value.length; offset++) {
+    for (let offset = 0; offset < box.mirror.textContent.length; offset++) {
       const anchor = this.anchor(box, range, offset);
       const vertical = Math.max(0, anchor.top - targetY, targetY - anchor.bottom);
       const distance = vertical * rect.width + Math.abs(anchor.left - x);
@@ -825,8 +924,9 @@ export class ChartEditor {
       return { at: target.offset, x: target.x };
     }
     const rect = box.track.getBoundingClientRect();
-    const beat = beatAtPoint(rect, x, this.beats);
-    return { at: 0, beat, x: rect.left + rect.width * (beat - 1) / this.beats };
+    const beats = this.beatsFor(bar);
+    const beat = beatAtPoint(rect, x, beats);
+    return { at: 0, beat, x: rect.left + rect.width * (beat - 1) / beats };
   }
 
   startDrag(event, bar, chord, button) {
@@ -866,7 +966,7 @@ export class ChartEditor {
       if (!moving) return;
       button.onclick = event => event.preventDefault();
       if (pointer.type === 'pointerup' && target) {
-        moveChartChord(bar, chord, target.dest, target.position, this.beats);
+        moveChartChord(bar, chord, target.dest, target.position, this.beatsFor(bar), this.beatsFor(target.dest));
       }
       this.render();
     };

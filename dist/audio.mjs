@@ -346,23 +346,23 @@ export const demo = {
 [Am]Napsautan kertosäettä | [F]ja se kiertää uudestaan
 [C]Hiljennän yhden raidan | [G]hidastan ja harjoittelen
 # Kertosäe
+<!-- reenis:repeat 3 -->
 [F]Nyt yhteissoitto alkaa | [C]avaa kutsulinkki
-[G]Sä voit valita nuotit | [Am]tai laulaa sanoista
-[F]Nyt yhteissoitto alkaa | [C]ohjaaja painaa playta
-[G]Hänen laitteestaan kuuluu | [Am]me kaikki pysytään tahdissa`
+| @1: [G]Sä voit valita nuotit @2: Soitetaan vielä kerran @3: Vielä viimeinen kierros | @1: [Am]tai laulaa sanoista @2: ja lopuksi kumarretaan @3: ja kiitos kaikille |`
 };
 
 export function demoTracks(ctx) {
   const rate = 22050;
   const beat = 60 / demoBpm;
-  const duration = 20 * 4 * beat;
+  const chorus = [1, 2, 3, 0];
+  const sequence = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, ...chorus, ...chorus, ...chorus];
+  const duration = sequence.length * 4 * beat;
   const length = Math.ceil(duration * rate);
   const tracks = ['Rummut', 'Basso', 'Piano', 'Kitara', 'Melodia'].map((name, index) => ({
     name, buffer: ctx.createBuffer(1, length, rate), volume: [.78, .66, .57, .49, .68][index],
     mute: false
   }));
   const channels = tracks.map(track => track.buffer.getChannelData(0));
-  const sequence = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 0, 1, 2, 3, 0];
   const voicings = [[45, 57, 60, 64], [41, 53, 57, 60], [48, 55, 60, 64], [43, 55, 59, 62]];
   let seed = 4191;
   const random = () => {

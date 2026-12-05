@@ -81,10 +81,13 @@ export function synchronizeSectionChords(rows, heading, beats, target) {
 
 export function cycleChords(source, destination, beats) {
   if (!source.length) return;
+  const beatsFor = typeof beats === 'function' ? beats : () => beats;
   const chords = source.map(bar => bar.chords.map((chord, index) => ({
-    name: chord.name, at: 0, beat: chordBeatInBar(bar, chord, index, beats)
+    name: chord.name, at: 0, beat: chordBeatInBar(bar, chord, index, beatsFor(bar))
   })));
   destination.forEach((bar, index) => {
-    bar.chords = structuredClone(chords[index % chords.length]);
+    bar.chords = chords[index % chords.length].map(chord => ({
+      ...chord, beat: Math.min(beatsFor(bar) + .75, chord.beat)
+    }));
   });
 }

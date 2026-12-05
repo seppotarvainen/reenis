@@ -1,5 +1,6 @@
 export const defaults = { title: '', bpm: 112, meter: '4/4', unit: 4, offset: 0, barsPerRow: null, chart: '' };
 export const normalizeBarsPerRow = value => [1, 2, 4].includes(value) ? value : null;
+export const validMeter = value => /^([1-9]|[1-9][0-9])\/(1|2|4|8|16|32)$/.test(value);
 export const maxSectionPasses = 99;
 export const sectionPasses = value => Number.isInteger(value) && value >= 2 && value <= maxSectionPasses ? value : 1;
 
@@ -8,7 +9,7 @@ export function readSheet(value) {
     throw new Error('Sanoitustiedoston sisältö on virheellinen.');
   }
   const sheet = { ...defaults, ...value };
-  if (!/^([1-9]|[1-9][0-9])\/(1|2|4|8|16|32)$/.test(sheet.meter) ||
+  if (!validMeter(sheet.meter) ||
       !Number.isFinite(sheet.bpm) || sheet.bpm < 20 || sheet.bpm > 400 ||
       !Number.isFinite(sheet.unit) || sheet.unit <= 0 ||
       !Number.isFinite(sheet.offset) || sheet.offset < 0) {
@@ -22,12 +23,46 @@ export function barLength({ bpm, meter, unit }) {
   return 60 / bpm * count * unit / denominator;
 }
 
+// Optional outer barlines frame the row. Interior empty bars count as rests.
+const splitChartBars = line => line === '|' ? [''] : line.replace(/^\|/, '').replace(/\|$/, '').split('|');
+
+export function parseRepeatLyrics(value) {
+  if (!/^\s*@1:/.test(value)) return null;
+  const markers = [...value.matchAll(/(?:^|\s)@([1-9]\d?):/g)];
+  const variants = {};
+  let text = '';
+  for (const [index, marker] of markers.entries()) {
+    const words = value.slice(marker.index + marker[0].length, markers[index + 1]?.index).trim();
+    if (marker[1] === '1') text = words;
+    else if (words) variants[marker[1]] = words;
+  }
+  return { text, variants };
+}
+
+export function formatRepeatLyrics(text, variants) {
+  const alternate = Object.entries(variants ?? {}).filter(([, words]) => words);
+  if (!alternate.length) return text;
+  return ['@1: ' + text, ...alternate.map(([pass, words]) => '@' + pass + ': ' + words)].join(' ');
+}
+
 export function parseChart(raw) {
   let count = 0;
   const rows = [];
   for (const input of raw.split(/\r?\n/)) {
     const line = input.trim();
     if (!line) continue;
+    const alternative = /^@(\d+):\s*(.*)$/.exec(line);
+    if (alternative && Number(alternative[1]) > 1) {
+      const row = rows.at(-1);
+      const pass = sectionPasses(Number(alternative[1]));
+      if (row?.bars && pass > 1) {
+        splitChartBars(alternative[2]).forEach((value, index) => {
+          const text = value.trim();
+          if (text && row.bars[index]) (row.bars[index].lyricVariants ??= {})[pass] = text;
+        });
+      }
+      continue;
+    }
     const repeat = /^<!-- reenis:repeat (\d+) -->$/.exec(line);
     if (repeat) {
       const previous = rows.at(-1);
@@ -74,11 +109,22 @@ export function parseChart(raw) {
       rows.push({ heading: line.slice(1).trim() });
       continue;
     }
-    // Optional outer barlines frame the row. Interior empty bars count as rests.
-    const bars = line === '|' ? [''] : line.replace(/^\|/, '').replace(/\|$/, '').split('|');
+    const bars = splitChartBars(line);
     rows.push({ bars: bars.map(raw => {
+      const marker = /^\s*\{(\d+\/\d+)\} ?/.exec(raw);
+      const meter = marker && validMeter(marker[1]) ? marker[1] : null;
+      if (meter) raw = raw.slice(marker[0].length);
+      // Chords may also precede the first round marker.
+      const prefix = /^\s*((?:\[[^\]\n]+\]\s*)+)@1:\s*/.exec(raw);
+      const inline = prefix ? '@1: ' + prefix[1].trimEnd() + raw.slice(prefix[0].length) : raw;
+      const repeatLyrics = parseRepeatLyrics(inline);
+      if (repeatLyrics) raw = repeatLyrics.text;
+      const metadata = {
+        ...(meter ? { meter } : {}),
+        ...(repeatLyrics && Object.keys(repeatLyrics.variants).length ? { lyricVariants: repeatLyrics.variants } : {})
+      };
       const parts = raw.match(/\[[^\[\]\n]+\]|_|[^\[_]+|\[/g) ?? [];
-      if (!parts.includes('_')) return { index: count++, words: parseWords(raw) };
+      if (!parts.includes('_')) return { index: count++, words: parseWords(raw), ...metadata };
       const groups = [''];
       for (const part of parts) {
         if (part === '_') groups.push('');
@@ -102,10 +148,22 @@ export function parseChart(raw) {
         }
         for (const word of parsed) words.push(word.chord ? { ...word, beat: i + 1 } : word);
       }
-      return { index: count++, lyricTiming, words };
+      return { index: count++, lyricTiming, words, ...metadata };
     }) });
   }
   return { rows, count };
+}
+
+export function barMeters(rows, defaultMeter) {
+  const meters = new Map();
+  let meter = defaultMeter;
+  for (const row of rows) {
+    for (const bar of row.bars ?? []) {
+      meter = bar.meter ?? meter;
+      meters.set(bar, meter);
+    }
+  }
+  return meters;
 }
 
 export function chartDisplayRows(rows, barsPerRow) {
@@ -168,6 +226,14 @@ function parseWords(raw, instrumentalSpacing = true) {
 
 export function barLyrics(bar) {
   return bar.words.map(word => word.text).join('');
+}
+
+export function lyricsForPass(bar, pass) {
+  const alternate = bar?.lyricVariants?.[pass];
+  if (!alternate) return bar;
+  const words = bar.words.filter(word => word.chord).map(word => ({ ...word, text: '' }));
+  words.unshift({ chord: '', text: alternate });
+  return { ...bar, words, lyricTiming: undefined };
 }
 
 export function lyricPieces({ text, lyricTiming = [] }) {
@@ -284,18 +350,21 @@ function docsMeasure(bar, width, beats) {
   return { chords, lyrics };
 }
 
-function docsMeasureRow(bars, width, beats) {
-  const measures = bars.map(({ bar }) => docsMeasure(bar, width, beats));
-  const lines = kind => Array.from({
-    length: Math.max(1, ...measures.map(measure => measure[kind].length))
-  }, (_, index) => {
-    const columns = measures.map(measure => {
-      const text = measure[kind][index] ?? '';
-      return text + ' '.repeat(width - charCount(text)) + barline;
-    });
-    return columns.join('').trimEnd();
-  });
-  return { chords: lines('chords'), lyrics: lines('lyrics') };
+function docsMeasureRow(bars, width, meters) {
+  const measures = bars.map(({ bar }) => docsMeasure(bar, width, meterBeats(meters.get(bar))));
+  const line = columns => columns.map(text => text + ' '.repeat(width - charCount(text)) + barline).join('').trimEnd();
+  const lines = columns => Array.from({ length: Math.max(0, ...columns.map(text => text.length)) },
+    (_, index) => line(columns.map(text => text[index] ?? '')));
+  const chords = lines(measures.map(measure => measure.chords));
+  const lyrics = lines(measures.map(measure => measure.lyrics));
+  if (bars.some(({ bar }) => bar.meter)) chords.unshift(line(bars.map(({ bar }) => bar.meter ?? '')));
+  if (!chords.length) chords.push(line(bars.map(() => '')));
+  const passes = new Set(bars.flatMap(({ bar }) => Object.keys(bar.lyricVariants ?? {}).map(Number)));
+  for (const pass of [...passes].sort((a, b) => a - b)) {
+    lyrics.push(...lines(bars.map(({ bar }) => bar.lyricVariants?.[pass]
+      ? wrapMeasureText(pass + '.: ' + bar.lyricVariants[pass], width) : [])));
+  }
+  return { chords, lyrics };
 }
 
 function rtfText(text) {
@@ -310,7 +379,8 @@ function rtfText(text) {
 export function docsRtf(sheet) {
   const columns = normalizeBarsPerRow(sheet.barsPerRow) ?? 2;
   const width = Math.floor(docsLineWidth / columns) - barline.length;
-  const beats = meterBeats(sheet.meter);
+  const { rows } = parseChart(sheet.chart);
+  const meters = barMeters(rows, sheet.meter);
   const paragraph = (text, format = '') =>
     '{\\pard\\plain\\f0\\fs22\\sb0\\sa0' + format + ' ' + rtfText(text) + '\\par}';
   const document = [
@@ -320,7 +390,7 @@ export function docsRtf(sheet) {
     paragraph(sheet.bpm + ' BPM · ' + sheet.meter, '\\sa160\\keepn')
   ];
   let first = true;
-  for (const item of chartDisplayRows(parseChart(sheet.chart).rows, columns)) {
+  for (const item of chartDisplayRows(rows, columns)) {
     if (item.section) {
       const { heading, passes } = item.section;
       document.push(paragraph(passes ? heading + ' ×' + passes : heading, '\\fs30\\b\\sb160\\sa80\\keepn'));
@@ -329,7 +399,7 @@ export function docsRtf(sheet) {
     }
     if (!first) document.push(paragraph('', '\\keepn'));
     first = false;
-    const { chords, lyrics } = docsMeasureRow(item.bars, width, beats);
+    const { chords, lyrics } = docsMeasureRow(item.bars, width, meters);
     for (const line of chords) document.push(paragraph(line, '\\b\\keepn'));
     lyrics.forEach((line, index) => {
       document.push(paragraph(line, index < lyrics.length - 1 ? '\\keepn' : ''));

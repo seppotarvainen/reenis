@@ -68,7 +68,7 @@
         <div class="sheet" id="sheet" aria-label="Sanoitus ja soinnut"></div>
         <p id="song-load-status" role="status" hidden></p>
         <div class="chart-edit-controls" id="chart-edit-controls" hidden>
-          <p class="hint">Vedä sanaa tai tavua iskulle tai iskun väliin. Shift-klikkaa välin ensimmäistä ja viimeistä sanaa ja vedä valintaa. Klikkaa sanaa muokataksesi tekstiä.</p>
+          <p class="hint">Vedä sanaa tai tavua iskulle tai iskun väliin. Shift-klikkaa välin ensimmäistä ja viimeistä sanaa ja vedä valintaa. Klikkaa sanaa muokataksesi tekstiä. Kertaa osio ja lisää samaan tahtiin <code>@1: Alkuperäiset sanat @2: Toiset sanat @3: Kolmannet sanat</code>.</p>
           <div class="form-error" id="chart-edit-error" role="alert"></div>
           <div id="chart-edit-status" class="hint" role="status"></div>
           <div id="chart-draft-status" class="hint" role="status"></div>
@@ -159,8 +159,8 @@
       </section>
       <section>
         <h3>Muokkaa sanoja, sointuja ja raitoja</h3>
-        <p>Tuplaklikkaa perusnäkymässä sanaa tai sointua pikamuokkausta varten. Sointuja voi vetää iskulta toiselle. <strong>Muokkaa</strong>-näkymässä voit vetää myös sanoja tai tavuviivalla erotettuja tavuja. Valitse useita sanoja Shift-klikkauksella. Tahtiviivan valikosta lisäät tai poistat tahteja.</p>
-        <p>Merkitse osion <strong>Kertaus</strong>-kenttään, montako kertaa osio kuuluu äänitteessä yhteensä. Kirjoita tahdit kerran. Merkintä vähenee jokaisella kierroksella, ja viimeisellä kierroksella näkyy nuoli. Tauko säilyttää luvun. Playheadin siirtäminen palauttaa alkuarvot. Toiston jatkuessa merkintä seuraa uutta toistokohtaa.</p>
+        <p>Tuplaklikkaa perusnäkymässä sanaa tai sointua pikamuokkausta varten. Sointuja voi vetää iskulta toiselle. <strong>Muokkaa</strong>-näkymässä voit vetää myös sanoja tai tavuviivalla erotettuja tavuja. Valitse useita sanoja Shift-klikkauksella. Tahtiviivan valikosta lisäät tai poistat tahteja. Valitse samasta valikosta <strong>Tahtilaji</strong>, jos haluat vaihtaa sitä yhdelle tahdille tai tästä tahdista eteenpäin.</p>
+        <p>Merkitse osion <strong>Kertaus</strong>-kenttään, montako kertaa osio kuuluu äänitteessä yhteensä. Kirjoita tahdit kerran. Jos tahdin sanat vaihtuvat kierroksittain, kirjoita samaan tahtiin esimerkiksi <code>@1: Alkuperäiset sanat @2: Toiset sanat @3: Kolmannet sanat</code>. Puuttuva kierros käyttää ensimmäisen kierroksen sanoja. Merkintä vähenee jokaisella kierroksella, ja viimeisellä kierroksella näkyy nuoli. Tauko säilyttää luvun. Playheadin siirtäminen palauttaa alkuarvot. Toiston jatkuessa merkintä seuraa uutta toistokohtaa.</p>
         <p>Biisin yläreunan <strong>Transponoi</strong> muuttaa oman näkymäsi sointuja. Siirto muistetaan biisikohtaisesti tässä selaimessa. Valitse, haluatko nähdä alennetun H:n muodossa B vai Bb. Muokkausnäkymän <strong>Transponoi sointusivua</strong> muuttaa jaettua sointusivua, kun tallennat sen. Äänitteet ja MIDI-nuotit säilyvät alkuperäisessä sävellajissa.</p>
         <p>Anna saman kaavan osioille yhteinen tunniste. <strong>Päivitä muut</strong> kopioi tämän osion soinnut muihin. <strong>Päivitä tämä</strong> kierrättää ensimmäisen toisen saman tunnisteen osion sointuja valitun osion loppuun asti. <strong>Tuo</strong> korvaa koko sointusivun ja <strong>Vie Google Docsiin</strong> tekee siitä jaettavan asiakirjan biisikansioon.</p>
         <p><strong>Kierrätä sointuja</strong> pyytää lähtö- ja kohdealueen ensimmäisen ja viimeisen tahdin. Valitse sama tahti kahdesti, jos alueen pituus on yksi tahti. Sointusivun luonnos säilyy tässä selaimessa. <strong>Tallenna</strong> päivittää jaetun sointusivun.</p>
@@ -256,7 +256,7 @@
     <form id="chart-import-form">
       <div class="dialog-head"><h2 id="chart-import-title">Tuo sanat ja soinnut</h2><button type="button" class="icon-button" data-close="chart-import-dialog" aria-label="Sulje" data-icon="close"></button></div>
       <label>Sanat ja soinnut<textarea id="chart-import-text" rows="12" maxlength="100000" spellcheck="false" required autofocus placeholder="# Säkeistö&#10;| [Am]Kun ilta | [F]saapuu |"></textarea></label>
-      <p class="hint">Liitä tai kirjoita koko biisi. Merkitse soinnut hakasulkeilla [Am], tahdit pystyviivalla | ja osion otsikot #-merkillä.</p>
+      <p class="hint">Liitä tai kirjoita koko biisi. Merkitse soinnut hakasulkeilla [Am], tahdit pystyviivalla | ja osion otsikot #-merkillä. Toista osio merkinnällä <code>&lt;!-- reenis:repeat 3 --&gt;</code> heti otsikon alla. Vaihda tahtilajia lisäämällä tahdin alkuun <code>{3/4}</code>. Kirjoita eri kierrosten sanat yhden tahdin sisään <code>@1: Ensimmäiset sanat @2: Toiset sanat @3: Kolmannet sanat</code>.</p>
       <p id="chart-import-replace" class="hint">Tuonti korvaa tämän biisin nykyiset sanat ja soinnut.</p>
       <div id="chart-import-error" class="form-error" role="alert"></div>
       <div class="dialog-actions"><button type="button" class="button" data-close="chart-import-dialog">Peruuta</button><button type="submit" class="button primary" id="chart-import-save">Tuo</button></div>
@@ -295,6 +295,19 @@
       <div class="dialog-actions"><button type="button" class="button" data-close="editor">Peruuta</button><button type="submit" class="button primary" id="editor-submit">Tallenna</button></div>
     </form>
   </dialog>
+  <dialog id="measure-meter-dialog" aria-labelledby="measure-meter-title">
+    <form>
+      <div class="dialog-head"><h2 id="measure-meter-title">Tahdin tahtilaji</h2><button type="button" class="icon-button" data-close="measure-meter-dialog" aria-label="Sulje" data-icon="close"></button></div>
+      <label>Tahtilaji<input name="meter" type="text" placeholder="3/4" maxlength="5" required autofocus></label>
+      <label>Vaikutusalue<select name="scope"><option value="following">Tästä eteenpäin</option><option value="single">Vain tämä tahti</option></select></label>
+      <div class="dialog-actions">
+        <button type="button" class="button" data-default-meter>Kappaleen oletus</button>
+        <button type="button" class="button" data-remove-meter>Poista merkintä</button>
+        <button type="submit" class="button primary">Käytä</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="chord-dialog" aria-labelledby="chord-title">
     <form>
       <h2 id="chord-title">Sointu</h2>

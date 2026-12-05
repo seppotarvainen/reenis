@@ -33,7 +33,7 @@ Sovelluksen `chart`-tekstissä HTML-kommentit säilyttävät metatiedot. `reenis
 
 Toiston paikat, silmukat ja kappaleen pituus lasketaan alkuperäisen äänen ajassa. Hidastus muuttaa soittimen puskureita ja ajan etenemisnopeutta. Tahtien kesto lasketaan temposta, tahtilajista ja BPM:n sykearvosta. Biisin `offset` on ensimmäisen tahdin alku sekunteina.
 
-Otsikkoa seuraava `<!-- reenis:repeat 4 -->` kertoo osion toistokerrat yhteensä. `chartTimeline` yhdistää äänitteen tahdin kirjoitettuun tahtiin. Sointusivun pikamuokkaus käyttää kirjoitettujen tahtien indeksejä. MIDI-nuotit, osiosilmukat ja playhead käyttävät äänitteen aikajanaa.
+Otsikkoa seuraava `<!-- reenis:repeat 4 -->` kertoo osion toistokerrat yhteensä. Tahdin alkuun kirjoitettu `{3/4}` vaihtaa tahtilajin siihen saakka, kunnes tulee seuraava tahtilajimerkintä. Ennen ensimmäistä merkintää pätee biisin oletustahtilaji. Tahtikohtaiset `@1:`, `@2:` ja `@3:` erottavat ensimmäisen ja myöhempien kierrosten sanat. Soinnut tallennetaan ensimmäisen kierroksen yhteyteen. Puuttuva säkeistöversio käyttää ensimmäisen kierroksen sanoja. `chartTimeline` yhdistää äänitteen sekunnit ja kertauskierrokset kirjoitettuihin tahteihin. Sointusivun pikamuokkaus käyttää kirjoitettujen tahtien indeksejä. MIDI-nuotit, osiosilmukat ja playhead käyttävät äänitteen aikajanaa.
 
 `transpose.mjs` käsittelee sointujen perus- ja bassosävelet. Treeninäkymän siirto tallentuu selaimeen biisikohtaisesti ja treeninäkymän sävelnimet selaimen yhteisenä valintana. Sointusivu ja Google Docs -vienti käyttävät jaettua lähdettä. Muokkausnäkymän transponointi muuttaa luonnosta ja tallentuu jaettuun lähteeseen sointusivun normaalilla tallennuksella.
 

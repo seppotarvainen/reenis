@@ -1,15 +1,16 @@
-import { chartDraft, chartSource, updateBarText, moveChartChord } from './chart-edit.mjs';
-import { beatAtPoint, chordBeatInBar, meterBeats } from './chart.mjs';
+import { chartDraft, chartSource, updateBarLyrics, moveChartChord } from './chart-edit.mjs';
+import { barMeters, beatAtPoint, chordBeatInBar, formatRepeatLyrics, meterBeats } from './chart.mjs';
 
 export function quickChartSource(source, edit, value, meter = '4/4') {
   const rows = chartDraft(source);
   const bars = rows.flatMap(row => row.bars ?? []);
   const bar = bars[edit.bar];
-  const beats = meterBeats(meter);
+  const meters = barMeters(rows, meter);
+  const beatsFor = item => meterBeats(meters.get(item));
   if (edit.type === 'lyrics') {
     if (/[|\r\n]|\[[^\[\]]+\]/.test(value)) throw new Error('Pikamuokkauksessa voit vaihtaa tahdin sanat. Käytä Muokkaa-painiketta tahteihin ja osioihin.');
-    if (bar.text === value) return source;
-    updateBarText(bar, value);
+    if (formatRepeatLyrics(bar.text, bar.lyricVariants) === value) return source;
+    updateBarLyrics(bar, value);
   } else {
     const chord = bar.chords[edit.chord];
     if (edit.type === 'chord') {
@@ -21,12 +22,12 @@ export function quickChartSource(source, edit, value, meter = '4/4') {
       const destination = bars[edit.target];
       if (destination === bar && chord.beat === edit.beat) return source;
       for (const changed of destination === bar ? [bar] : [bar, destination]) {
-        changed.chords.forEach((chord, index) => { chord.beat ??= chordBeatInBar(changed, chord, index, beats); });
+        changed.chords.forEach((chord, index) => { chord.beat ??= chordBeatInBar(changed, chord, index, beatsFor(changed)); });
       }
-      moveChartChord(bar, chord, destination, { beat: edit.beat }, beats);
+      moveChartChord(bar, chord, destination, { beat: edit.beat }, beatsFor(bar), beatsFor(destination));
     }
   }
-  return chartSource(rows, beats);
+  return chartSource(rows, meter);
 }
 
 export function dragQuickChord(event, chord, frame, allowed, save) {

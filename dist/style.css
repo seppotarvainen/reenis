@@ -117,8 +117,11 @@ h1 { font-size: .97rem; line-height: 1.4; letter-spacing: .025em; font-weight: 8
 .section-loop[aria-pressed="true"], .section-loop[aria-pressed="true"]:hover { border-color: #5a8578; color: var(--mint); background: #273834; }
 .chart-section:first-child { margin-top: 3px; }
 .chart-line { display: grid; grid-template-columns: repeat(var(--chart-columns, 2), minmax(0, 1fr)); gap: 4px; margin-bottom: 4px; }
-.measure { --measure-left: 6px; --measure-right: 5px; --measure-chord-size: .83rem; position: relative; text-align: left; display: flex; flex-wrap: wrap; align-content: start; align-items: end; gap: 0; min-width: 0; border: 1px solid transparent; border-right-color: var(--line); border-radius: 5px; padding: 5px var(--measure-right) 6px var(--measure-left); background: transparent; font-size: clamp(1rem, 1.55vw, 1.16rem); line-height: 1.25; overflow-wrap: break-word; white-space: pre-wrap; cursor: pointer; }
-.measure.measure-no-chords { padding-block-start: calc(5px + 1.25 * var(--measure-chord-size)); }
+.measure { --measure-left: 6px; --measure-right: 5px; --measure-chord-size: .83rem; position: relative; text-align: left; display: flex; flex-wrap: wrap; align-content: start; align-items: end; gap: 0; min-width: 0; border: 1px solid transparent; border-right-color: var(--line); border-radius: 5px; padding: calc(5px + var(--measure-meter-space, 0px)) var(--measure-right) 6px var(--measure-left); background: transparent; font-size: clamp(1rem, 1.55vw, 1.16rem); line-height: 1.25; overflow-wrap: break-word; white-space: pre-wrap; cursor: pointer; }
+.measure.measure-no-chords { padding-block-start: calc(5px + var(--measure-meter-space, 0px) + 1.25 * var(--measure-chord-size)); }
+.chart-line:has(.measure-meter) { --measure-meter-space: 1.1rem; }
+.measure-meter { position: absolute; top: 3px; inset-inline-start: var(--measure-left); color: var(--mint); font: 700 .76rem/1.2 ui-monospace, monospace; }
+.edit-measure-meter { margin-bottom: 3px; padding: 1px 5px; color: var(--mint); font: 700 .75rem/1.2 ui-monospace, monospace; }
 .measure:hover { background: var(--raised); }
 .measure.active { background: #25312f; }
 .measure.repeat-end { padding-block-end: 1.35em; border-inline-end-color: var(--mint); }
@@ -471,6 +474,9 @@ body.session-guest .player { grid-template-columns: auto minmax(0, 1fr); }
 
 .edit-chord-track { cursor: copy; }
 .edit-section-picker { max-width: 100%; padding: 4px 6px; color: var(--mint); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.edit-bar-variants { display: grid; gap: 2px; margin: 3px 19px 0 0; }
+.edit-variant-text { width: fit-content; max-width: 100%; padding: 1px 3px; border: 0; background: transparent; color: var(--mint); font-size: .84em; text-align: left; overflow-wrap: anywhere; }
+.edit-variant-text:hover, .edit-variant-text:focus-visible { background: var(--raised); }
 .chart-edit-sheet > .edit-section-picker { margin-block: 7px; }
 
 .quick-available .lyric { cursor: text; }

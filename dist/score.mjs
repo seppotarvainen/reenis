@@ -1,5 +1,6 @@
-import { barLength, meterBeats, timedBarGroups } from './chart.mjs';
+import { meterBeats, parseChart, timedBarGroups } from './chart.mjs';
 import { fitLyricTracks } from './lyric-layout.mjs';
+import { chartTimeline } from './practice.mjs';
 
 const bounds = [
   { top: 44, bottom: 76, degree: 37 },
@@ -12,25 +13,25 @@ const rhythms = [
 const degrees = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
 const sharp = new Set([1, 3, 6, 8, 10]);
 
-export function scoreMeasures(notes, sheet, audioDuration) {
-  const length = barLength(sheet);
+export function scoreMeasures(notes, sheet, audioDuration, timeline = chartTimeline(parseChart(sheet.chart ?? '').rows, sheet)) {
   const quarter = 60 / sheet.bpm * sheet.unit / 4;
   const end = Math.max(audioDuration, notes.reduce((acc, note) => Math.max(acc, note.end), 0));
-  const count = Math.max(1, Math.ceil((end - sheet.offset) / length - .001));
+  const last = timeline.position(end - quarter / 1000).index;
+  const count = Math.max(1, timeline.count, last + 1);
   if (count > 256) throw new Error('Nuottinäkymä tukee enintään 256 tahtia kerrallaan.');
-  const measures = Array.from({ length: count }, () => []);
+  const measures = Array.from({ length: count }, (_, index) => Object.assign([], { meter: timeline.meterAt(index) }));
   const grid = quarter / 8;
   for (const note of notes) {
     const relative = note.at - sheet.offset;
     if (relative < -grid / 2) continue;
     const at = Math.max(0, Math.round(relative / grid) * grid);
-    const index = Math.floor(at / length + 1e-7);
+    const { index, progress } = timeline.position(sheet.offset + at);
     if (!measures[index]) continue;
     const duration = (note.end - note.at) / quarter;
     const rhythm = rhythms.reduce((best, current) =>
       Math.abs(current[0] - duration) < Math.abs(best[0] - duration) ? current : best);
     measures[index].push({
-      pitch: note.pitch, staff: note.pitch < 60 ? 1 : 0, rhythm, position: Math.max(0, at / length - index)
+      pitch: note.pitch, staff: note.pitch < 60 ? 1 : 0, rhythm, position: progress
     });
   }
   return measures;
@@ -160,7 +161,6 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
   root.replaceChildren();
   const bars = [];
   const cell = 198;
-  const beats = meterBeats(meter);
   for (let row = 0; row < measures.length; row += perRow) {
     const slice = measures.slice(row, row + perRow);
     const margin = row === 0 ? 78 : 59;
@@ -173,7 +173,7 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
       bottom = Math.max(bottom, y + 32);
     }
     const svg = element('svg', { viewBox: '0 ' + top + ' ' + width + ' ' + (bottom - top), class: 'score-system' });
-    staffHeader(svg, meter, margin + slice.length * cell + 8, row === 0);
+    staffHeader(svg, measures[0]?.meter ?? meter, margin + slice.length * cell + 8, row === 0);
     const captions = lyrics.slice(row, row + perRow).some(bar => bar?.words.length)
       ? document.createElement('div') : null;
     if (captions) {
@@ -188,9 +188,12 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
     for (const [column, entries] of slice.entries()) {
       const index = row + column;
       const x = margin + column * cell;
+      const currentMeter = entries.meter ?? meter;
+      const meterChanged = index > 0 && currentMeter !== (measures[index - 1].meter ?? meter);
       const group = element('g', { class: 'score-bar', tabindex: 0, role: 'button', 'aria-label': 'Siirry tahtiin ' + (index + 1) });
       group.append(element('rect', { x, y: top + 14, width: cell, height: bottom - top - 27, rx: 6, class: 'score-highlight' }));
       group.append(element('text', { x: x + 7, y: 22, class: 'score-number' }, index + 1));
+      if (meterChanged) group.append(element('text', { x: x + 38, y: 22, class: 'score-meter' }, currentMeter));
       if (repeatCues[index]) group.append(element('text', {
         x: x + cell - 8, y: 22, 'text-anchor': 'end', class: 'score-repeat'
       }, repeatCues[index]));
@@ -217,7 +220,7 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
         }
       };
       svg.append(group);
-      const caption = captions ? measureCaption(lyrics[index], beats) : null;
+      const caption = captions ? measureCaption(lyrics[index], meterBeats(currentMeter)) : null;
       if (caption) captions.append(caption);
       bars.push({ group, cursor, system, caption, left: x + 20, travel: cell - 32 });
     }

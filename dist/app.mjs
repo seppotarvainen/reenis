@@ -4,13 +4,13 @@ import { DriveSession, SessionTakenError, bandSessionFile, activeBandSession, SE
   projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
-import { loopRange, trackIcons, trackColors, trackAppearance, chartPosition, beatPulse,
+import { loopRange, trackIcons, trackColors, trackAppearance, beatPulse,
   chartTimeline, sectionRepeatCue } from './practice.mjs';
 import { readMidi } from './midi.mjs';
 import { scoreMeasures, renderNotation } from './score.mjs';
-import { defaults, barLength, barLyrics, chartDisplayRows, chartDisplayColumns, docsRtf, parseChart, readSheet, meterBeats,
-  normalizeBarsPerRow, chordBeat, timedBarGroups } from './chart.mjs';
-import { fitLyricTracks } from './lyric-layout.mjs';
+import { defaults, barLyrics, chartDisplayRows, chartDisplayColumns, docsRtf, parseChart, readSheet, meterBeats,
+  normalizeBarsPerRow, chordBeat, chordBeatInBar, timedBarGroups, lyricsForPass, formatRepeatLyrics } from './chart.mjs';
+import { fitLyricTrack, fitLyricTracks } from './lyric-layout.mjs';
 import { fitChordTracks } from './chord-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
 import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
@@ -109,9 +109,11 @@ let chart;
 let timeline = chartTimeline([]);
 let viewChord = symbol => symbol;
 let measures = [];
+let repeatLyricTracks = new Map();
+let displayedLyricSection = null;
+let displayedLyricPass = 1;
 let repeatCues = new Map();
 let repeatPosition = null;
-let barDuration = 0;
 let activeMeasure = null;
 let scoreTrack = null;
 let scoreJob = null;
@@ -481,7 +483,7 @@ async function openRoomSong() {
 
 function pauseLocal() {
   if (player.playing && !player.countBeat()) {
-    updateRepeatCues(chartPosition(player.now(), song.offset, barDuration).index);
+    updateRepeatCues(timeline.position(player.now()).index);
   }
   player.pause();
   cancelAnimationFrame(frame);
@@ -630,6 +632,18 @@ function updateRepeatCues(index) {
   }
 }
 
+function updateRepeatLyrics(position) {
+  const section = position?.section ?? null;
+  const pass = position?.pass ?? 1;
+  if (displayedLyricSection === section && displayedLyricPass === pass) return;
+  if (displayedLyricSection !== section && displayedLyricPass !== 1) {
+    for (const showPass of repeatLyricTracks.get(displayedLyricSection) ?? []) showPass(1);
+  }
+  for (const showPass of repeatLyricTracks.get(section) ?? []) showPass(pass);
+  displayedLyricSection = section;
+  displayedLyricPass = pass;
+}
+
 function updateTime(force = false, updateRepeats = true) {
   const guest = guestView();
   const time = guest?.time ?? player.now();
@@ -643,8 +657,9 @@ function updateTime(force = false, updateRepeats = true) {
   $('time').textContent = fmt(time);
   $('seek').value = time;
   $('seek').setAttribute('aria-valuetext', fmt(time));
-  const { index, progress } = chartPosition(time, song.offset, barDuration);
+  const { index, progress } = timeline.position(time);
   const bar = timeline?.at(index);
+  updateRepeatLyrics(bar ?? (index >= timeline.count ? timeline.at(timeline.count - 1) : null));
   const measure = measures[bar?.source] ?? null;
   if (measure !== activeMeasure || force) {
     activeMeasure?.classList.remove('active');
@@ -659,7 +674,8 @@ function updateTime(force = false, updateRepeats = true) {
   const count = waiting ? null : guest ? guest.count : player.countBeat();
   const playing = guest?.playing ?? player.playing;
   if (updateRepeats && playing && !count && !waiting) updateRepeatCues(index);
-  const pulse = playing && !count && !waiting ? beatPulse(progress * barDuration, song.bpm).toFixed(3) : '0';
+  const pulse = playing && !count && !waiting
+    ? beatPulse(progress * meterBeats(timeline.meterAt(index)), 60).toFixed(3) : '0';
   if (activeMeasure) {
     activeMeasure.style.setProperty('--playhead', progress.toFixed(4));
     activeMeasure.style.setProperty('--beat-pulse', pulse);
@@ -723,7 +739,7 @@ function redrawScore() {
     ...bar, words: bar.words.map(word => ({ ...word, chord: viewChord(word.chord) }))
   }))) : [];
   const positions = scoreData.map((_, index) => timeline.at(index));
-  const lyrics = written.length ? positions.map(bar => written[bar?.source]) : [];
+  const lyrics = written.length ? positions.map(bar => lyricsForPass(written[bar?.source], bar?.pass)) : [];
   scoreBars = renderNotation($('score'), scoreData, song.meter, columns, seekBar, lyrics,
     positions.map(bar => bar?.cue));
   activeScoreBar = null;
@@ -777,7 +793,7 @@ async function loadScore() {
       setScoreStatus('MIDI-raidassa ei ole nuotteja.');
       return;
     }
-    scoreData = scoreMeasures(notes, song, player.duration);
+    scoreData = scoreMeasures(notes, song, player.duration, timeline);
     setScoreStatus();
     redrawScore();
   } catch (error) {
@@ -833,7 +849,7 @@ async function togglePlay(withCount = true) {
 }
 
 function seekBar(index) {
-  seek(song.offset + index * barDuration, index);
+  seek(timeline.timeAt(index), index);
 }
 
 function seek(time, bar = null) {
@@ -902,10 +918,10 @@ function renderPracticeControls() {
 }
 
 function configureCountIn() {
-  const interval = 60 / song.bpm;
-  const duration = barLength(song);
-  const settings = $('count-in').checked
-    ? { interval, duration, beats: Math.ceil(duration / interval - 1e-9) } : null;
+  const { index } = timeline.position(player.loop?.start ?? player.now());
+  const [beats, denominator] = timeline.meterAt(index).split('/').map(Number);
+  const interval = 60 / song.bpm * song.unit / denominator;
+  const settings = $('count-in').checked ? { interval, duration: interval * beats, beats } : null;
   player.configureCountIn(settings, $('count-between').checked);
 }
 
@@ -925,18 +941,19 @@ function setPracticeLoop(start, end, range, section = null, position) {
     updateRepeatCues(null);
   }
   player.setLoop(range, position);
+  configureCountIn();
   renderPracticeControls();
   updateTime(true, position === undefined);
 }
 
 function sectionLoop(section) {
-  const start = song.offset + section.start * barDuration;
-  const end = Math.min(player.duration, song.offset + section.end * barDuration);
+  const start = timeline.timeAt(section.start);
+  const end = Math.min(player.duration, timeline.timeAt(section.end));
   return loopRange(start, end, player.duration);
 }
 
 function chartPlaybackDuration() {
-  return timeline.count ? song.offset + timeline.count * barDuration : 0;
+  return timeline.count ? timeline.timeAt(timeline.count) : 0;
 }
 
 function resizePracticeLoop() {
@@ -968,7 +985,7 @@ function setLoopPoint(key) {
   if (key === 'end') {
     end = selectedBar === null || player.playing
       ? time
-      : Math.min(player.duration, song.offset + (selectedBar + 1) * barDuration);
+      : Math.min(player.duration, timeline.timeAt(selectedBar + 1));
   }
   const range = loopRange(start, end, player.duration);
   if (!range) {
@@ -1027,20 +1044,21 @@ async function changeTempo(rate) {
 function renderSheet(resetScroll = true) {
   closeQuickEdit();
   chart = parseChart(song.chart);
-  timeline = chartTimeline(chart.rows);
+  timeline = chartTimeline(chart.rows, song);
   const shift = viewShift();
   viewChord = chordTransposer(song.chart, shift, chordNotation);
   $('transpose').textContent = 'Transponoi' + (shift ? ' ' + (shift > 0 ? '+' : '') + shift : '');
-  barDuration = barLength(song);
   if (!player.tracks.length && player.duration !== chartPlaybackDuration()) {
     player.setSilentDuration(chartPlaybackDuration());
     if (selectedSection === null) resizePracticeLoop();
   }
   measures = [];
+  repeatLyricTracks = new Map();
+  displayedLyricSection = null;
+  displayedLyricPass = 1;
   activeMeasure = null;
   repeatCues = new Map();
   const columns = chartDisplayColumns(chart.rows, song.barsPerRow);
-  const beats = meterBeats(song.meter);
   const { sections } = timeline;
   if (selectedSection !== null) {
     const section = sections.get(selectedSection);
@@ -1063,8 +1081,10 @@ function renderSheet(resetScroll = true) {
       : drive.connected ? 'Avaa biisi Biisikirjastosta.' : 'Yhdistä Drive avataksesi biisin.';
     sheet.append(el('p', 'empty', message));
   }
+  let sectionIndex = -1;
   for (const row of chartDisplayRows(chart.rows, song.barsPerRow)) {
     if (row.section) {
+      sectionIndex = row.index;
       const section = sections.get(row.index);
       const heading = el('h3', 'chart-section', section ? undefined : row.section.heading);
       if (section) heading.append(sectionButton(section));
@@ -1076,9 +1096,12 @@ function renderSheet(resetScroll = true) {
       const button = el('div', 'measure');
       button.tabIndex = 0;
       button.dataset.measure = bar.index;
-      button.dataset.beats = beats;
       measures.push(button);
       const start = timeline.starts[bar.index];
+      const meter = timeline.meterAt(start);
+      const beats = meterBeats(meter);
+      button.dataset.beats = beats;
+      if (bar.meter) button.append(el('span', 'measure-meter', meter));
       const label = 'Tahti ' + (start + 1);
       button.setAttribute('role', 'group');
       button.setAttribute('aria-label', label);
@@ -1104,14 +1127,14 @@ function renderSheet(resetScroll = true) {
         if (event.target !== button) return;
         if (event.key === 'F2' && canQuickEdit()) {
           event.preventDefault();
-          openQuickEdit(button, { type: 'lyrics', bar: bar.index }, barLyrics(bar));
+          editLyrics();
         } else if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           go();
         }
       };
       const text = barLyrics(bar);
-      const editLyrics = () => openQuickEdit(button, { type: 'lyrics', bar: bar.index }, text);
+      const editLyrics = () => openQuickEdit(button, { type: 'lyrics', bar: bar.index }, formatRepeatLyrics(text, bar.lyricVariants));
       let chordIndex = 0;
       const renderChord = (word, index) => {
         const chord = el('span', 'chord', viewChord(word.chord));
@@ -1130,35 +1153,55 @@ function renderSheet(resetScroll = true) {
         return chord;
       };
       const instrumental = !text.trim();
-      const beatChords = instrumental || bar.lyricTiming || bar.words.some(word => word.beat !== undefined);
+      const beatChords = bar.lyricVariants || instrumental || bar.lyricTiming || bar.words.some(word => word.beat !== undefined);
       if (beatChords) {
         const symbols = bar.words.filter(word => word.chord);
         if (symbols.length) {
           const track = el('span', 'measure-beat-chords');
           const slots = beats * 4;
           track.dataset.chordSlots = slots;
+          let offset = 0;
+          const positionedChords = bar.words.flatMap(word => {
+            const chord = { ...word, at: offset };
+            offset += word.text.length;
+            return word.chord ? [chord] : [];
+          });
+          const chordBar = { text, chords: positionedChords, lyricTiming: bar.lyricTiming };
           for (const [index, word] of symbols.entries()) {
-            const beat = word.beat ?? chordBeat(word, index, symbols.length, beats);
+            const beat = bar.lyricVariants ? chordBeatInBar(chordBar, positionedChords[index], index, beats)
+              : word.beat ?? chordBeat(word, index, symbols.length, beats);
             const chord = renderChord(word, index);
             chord.dataset.chordSlot = Math.min(slots - 1, (beat - 1) * 4);
             chord.title = chord.textContent;
             track.append(chord);
           }
           button.append(track);
-        } else if (!instrumental) button.classList.add('measure-no-chords');
+        } else if (!instrumental || bar.lyricVariants) button.classList.add('measure-no-chords');
         button.ondblclick = event => {
           if (!event.target.closest('.chord[data-chord]')) editLyrics();
         };
       }
-      if (bar.lyricTiming?.length) {
+      if (bar.lyricVariants || bar.lyricTiming?.length) {
         const track = el('div', 'measure-lyric-beats');
         track.dataset.lyricSteps = beats * 4;
-        for (const group of timedBarGroups(bar, beats)) {
-          if (!group.text.trim()) continue;
-          const cell = el('div', 'measure-lyric-beat');
-          cell.dataset.lyricStep = group.step;
-          cell.append(el('span', 'lyric', group.text.trimEnd()));
-          track.append(cell);
+        let displayedBar;
+        const showPass = pass => {
+          const content = lyricsForPass(bar, pass);
+          if (content === displayedBar) return;
+          displayedBar = content;
+          const cells = timedBarGroups(content, beats).filter(group => group.text.trim()).map(group => {
+            const cell = el('div', 'measure-lyric-beat');
+            cell.dataset.lyricStep = group.step;
+            cell.append(el('span', 'lyric', group.text.trimEnd()));
+            return cell;
+          });
+          track.replaceChildren(...cells);
+          fitLyricTrack(track);
+        };
+        showPass(1);
+        if (bar.lyricVariants) {
+          if (!repeatLyricTracks.has(sectionIndex)) repeatLyricTracks.set(sectionIndex, []);
+          repeatLyricTracks.get(sectionIndex).push(showPass);
         }
         button.append(track);
         line.append(button);
@@ -1195,6 +1238,8 @@ function renderSheet(resetScroll = true) {
     }
     sheet.append(line);
   }
+  const position = timeline.position(guestView()?.time ?? player.now());
+  updateRepeatLyrics(timeline.at(Math.min(position.index, timeline.count - 1)));
   fitSheetTracks();
   sheet.scrollTop = scroll;
   updateQuickAvailability();
