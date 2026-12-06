@@ -53,7 +53,7 @@ function staffHeader(svg, meter, width, first) {
   for (const staff of bounds) {
     for (let y = staff.top; y <= staff.bottom; y += 8) line(svg, 16, y, width - 8, y, 'score-staff');
   }
-  line(svg, 16, bounds[0].top, 16, bounds[1].bottom);
+  line(svg, 16, bounds[0].top, 16, bounds[1].bottom, 'score-barline');
   svg.append(element('path', { d: 'M14 44 C0 49 14 89 3 104 C14 119 0 159 14 164', class: 'score-clef' }));
   svg.append(element('path', {
     d: 'M28 89 C41 96 41 84 38 72 L32 44 C30 35 32 24 38 20 C45 35 39 42 32 50 C23 60 22 70 29 74 C38 80 48 70 44 62 C40 54 30 57 29 65 C28 69 31 72 34 72',
@@ -69,8 +69,8 @@ function staffHeader(svg, meter, width, first) {
   if (first) {
     const parts = meter.split('/');
     for (const staff of bounds) {
-      svg.append(element('text', { x: 60, y: staff.top + 13, class: 'score-meter' }, parts[0]),
-        element('text', { x: 60, y: staff.top + 29, class: 'score-meter' }, parts[1]));
+      svg.append(element('text', { x: 59, y: staff.top + 12, class: 'score-meter' }, parts[0]),
+        element('text', { x: 59, y: staff.top + 31, class: 'score-meter' }, parts[1]));
     }
   }
 }
@@ -209,7 +209,7 @@ export function renderNotation(root, measures, meter, perRow, onSeek, lyrics = [
         for (const notes of chords.values()) drawChord(group, notes, x + 20 + notes[0].position * (cell - 32), accidentals);
         if (!notes.length) group.append(element('rect', { x: x + cell / 2 - 6, y: staff.top + 8, width: 12, height: 4, class: 'score-dot' }));
       }
-      line(group, x + cell, bounds[0].top, x + cell, bounds[1].bottom, 'score-staff');
+      line(group, x + cell, bounds[0].top, x + cell, bounds[1].bottom, 'score-barline');
       const cursor = element('line', { y1: top + 22, y2: bottom - 18, class: 'score-cursor', visibility: 'hidden' });
       group.append(cursor);
       group.onclick = () => onSeek(index);

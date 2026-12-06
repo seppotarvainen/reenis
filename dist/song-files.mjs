@@ -1,5 +1,5 @@
 import { defaults, readSheet } from './chart.mjs';
-import { isAudio } from './drive.mjs';
+import { FOLDER, isAudio } from './drive.mjs';
 
 export const SETTINGS = 'config.json';
 export const SHEET = 'sheet.reenis.json';
@@ -8,6 +8,16 @@ export const TEXT_LYRICS = 'sanat.txt';
 
 export function nameKey(name) {
   return name.normalize('NFC').toLowerCase();
+}
+
+export function isDraftSong(folder) {
+  return folder?.appProperties?.published === 'false';
+}
+
+export function canSeeSongFolder(folder, viewerId) {
+  return Boolean(folder?.mimeType === FOLDER && !folder.trashed && nameKey(folder.name) !== '_reenis' &&
+    folder.appProperties?.reenisState !== 'importing' &&
+    (!isDraftSong(folder) || (viewerId && folder.appProperties.reenisDraftOwner === viewerId)));
 }
 
 export function songTitle(folderName) {

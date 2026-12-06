@@ -43,7 +43,7 @@
   </main>
   <main id="workspace" hidden>
     <div class="song-heading">
-      <div class="song-identity"><h1 id="song-title"></h1><div id="song-meta" class="song-meta"></div></div>
+      <div class="song-identity"><h1 id="song-title"></h1><span class="draft-tag" id="song-draft" hidden>Luonnos</span><div id="song-meta" class="song-meta"></div></div>
       <div class="song-actions">
         <button class="button small session-tag" id="ensemble-active" type="button" aria-haspopup="dialog" hidden><span data-icon="ensemble"></span><span id="ensemble-role"></span></button>
         <div class="view-switch" role="group" aria-label="Kappaleen näkymä">
@@ -51,6 +51,16 @@
           <button type="button" id="score-view" aria-pressed="false" aria-controls="score-panel">Nuotit</button>
         </div>
         <button class="button small" id="transpose" type="button" aria-haspopup="dialog" disabled>Transponoi</button>
+        <button class="button small primary" id="publish-song" type="button" hidden>Julkaise</button>
+        <details id="performance-text" hidden>
+          <summary class="button small">Tekstin koko</summary>
+          <div class="performance-text-panel">
+            <label>Sanat <output id="text-size-lyrics-value" for="text-size-lyrics">100 %</output><input type="range" id="text-size-lyrics" min="75" max="150" step="5" value="100"></label>
+            <label>Soinnut <output id="text-size-chords-value" for="text-size-chords">100 %</output><input type="range" id="text-size-chords" min="75" max="150" step="5" value="100"></label>
+            <label>Merkinnät <output id="text-size-marks-value" for="text-size-marks">100 %</output><input type="range" id="text-size-marks" min="75" max="150" step="5" value="100"></label>
+            <button type="button" class="button small" id="text-size-reset">Palauta oletukset</button>
+          </div>
+        </details>
         <button class="button small" id="performance" aria-pressed="false"><span data-icon="expand"></span><span id="performance-label">Soittotila</span></button>
       </div>
     </div>
@@ -149,13 +159,13 @@
       <div class="dialog-head"><h2 id="help-title">Reeniksen käyttöohje</h2><button type="button" class="icon-button" data-close="help-dialog" aria-label="Sulje" data-icon="close"></button></div>
       <section>
         <h3>Avaa biisi</h3>
-        <p>Kokeile demoa tai valitse <strong>Yhdistä Drive</strong> ja bändin pääkansio. Avaa kappale <strong>Biisikirjastosta</strong>. Jos raitoja puuttuu, avaa kirjastosta <strong>Valitse biisin tiedostot</strong> ja valitse ne Google-valitsimessa.</p>
+        <p>Kokeile demoa tai valitse <strong>Yhdistä Drive</strong> ja bändin pääkansio. Avaa kappale <strong>Biisikirjastosta</strong>. Uusi biisi tallennetaan luonnokseksi, jonka tekijä näkee omassa kirjastossaan. <strong>Julkaise</strong> tuo biisin bändin näkyville Reeniksessä. Jos raitoja puuttuu, avaa kirjastosta <strong>Valitse biisin tiedostot</strong> ja valitse ne Google-valitsimessa.</p>
       </section>
       <section>
         <h3>Treenaa</h3>
         <p>Välilyönti käynnistää ja pysäyttää toiston. Klikkaa tahtia siirtyäksesi siihen. A ja B rajaavat silmukan. Kun valitset tahdin toiston ollessa pysäytettynä, A merkitsee tahdin alun ja B tahdin lopun. Klikkaa osion otsikkoa valitaksesi koko osion ja uudelleen poistaaksesi silmukan. Valitse tarvittaessa hitaampi tempo ja sisäänlasku.</p>
         <p><strong>Asetukset</strong>-ikkunassa voit vaihtaa biisin nimen, tempon ja ensimmäisen tahdin aloitusajan. Rivityksessä voit käyttää sointusivun alkuperäisiä rivejä tai valita 1, 2 tai 4 tahtia riville. Drive-biisin nimen muutos vaihtaa myös biisikansion nimen.</p>
-        <p>Mikserin soitinkuvake mykistää raidan. <strong>Soittotila</strong> suurentaa sointusivun. <strong>Nuotit</strong> näyttää MIDI-raidan, jos sellainen on liitetty mikserissä.</p>
+        <p>Mikserin soitinkuvake mykistää raidan. <strong>Soittotila</strong> suurentaa sointusivun. <strong>Tekstin koko</strong> säätää sanat, soinnut ja merkinnät erikseen ja muistaa valinnat tässä selaimessa. <strong>Nuotit</strong> näyttää MIDI-raidan, jos sellainen on liitetty mikserissä.</p>
       </section>
       <section>
         <h3>Muokkaa sanoja, sointuja ja raitoja</h3>

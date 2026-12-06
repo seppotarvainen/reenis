@@ -13,7 +13,7 @@ import { defaults, barLyrics, chartDisplayRows, chartDisplayColumns, docsRtf, pa
 import { fitLyricTrack, fitLyricTracks } from './lyric-layout.mjs';
 import { fitChordTracks } from './chord-layout.mjs';
 import { Drive, FOLDER, isAudio } from './drive.mjs';
-import { SETTINGS, SHEET, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
+import { SETTINGS, SHEET, isDraftSong, canSeeSongFolder, songTitle, fileStem, nameKey, findSongFiles, readSongSettings, trackSources,
   updateTrackSettings, moveTrackOrder, songSettings, readReenisChart, reenisChartBlob, jsonBlob, saveNamedFile,
   checkSongFile, checkConfigFile, checkSheetFile } from './song-files.mjs';
 import { googleConfig } from './config.mjs';
@@ -68,6 +68,14 @@ function readLocal(key) {
 function writeLocal(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* usable for this session */ }
 }
+
+const performanceTextKey = 'reenis.performance-text.v1';
+const performanceTextKinds = ['lyrics', 'chords', 'marks'];
+const storedTextSizes = readLocal(performanceTextKey);
+const performanceTextSizes = Object.fromEntries(performanceTextKinds.map(kind => {
+  const size = storedTextSizes?.[kind];
+  return [kind, Number.isInteger(size) && size >= 75 && size <= 150 ? size : 100];
+}));
 
 const notationOptions = ['auto', 'finnish-b', 'finnish-bb', 'international'];
 const storedNotation = readLocal(notationKey);
@@ -127,6 +135,7 @@ let frame = 0;
 let noticeTimer;
 let loadJob;
 let busy = false;
+let publishingSong = false;
 let starting = false;
 let room = null;
 let roomBusy = false;
@@ -212,7 +221,7 @@ function renderRoom() {
   $('ensemble-setup').hidden = active;
   $('ensemble-controls').hidden = !active;
   $('ensemble-drive').hidden = drive.connected;
-  $('ensemble-create').disabled = roomBusy || !drive.connected || !root || !player.duration ||
+  $('ensemble-create').disabled = roomBusy || !drive.connected || !root || !player.duration || isDraftSong(song.folder) ||
     Boolean(loadJob || tempoJob) || root?.capabilities?.canAddChildren === false;
   $('ensemble-join').disabled = roomBusy || !drive.connected;
   $('ensemble-pick').disabled = roomBusy || !drive.connected || !config.apiKey || !config.projectNumber;
@@ -230,7 +239,8 @@ function renderRoom() {
       : 'Ohjaat sessiota · ' + title + '. Jaa kutsulinkki bändille. Toisto ajastetaan noin 6,5 sekunnin päähän.';
   } else {
     $('ensemble-status').textContent = drive.connected
-      ? 'Aloita sessio nykyiselle biisille jaetussa Drive-kansiossa tai liity kutsulinkillä.'
+      ? (isDraftSong(song.folder) ? 'Julkaise biisi ennen yhteissoiton aloittamista.'
+        : 'Aloita sessio nykyiselle biisille jaetussa Drive-kansiossa tai liity kutsulinkillä.')
       : 'Yhdistä Google Drive, jotta voit aloittaa session tai liittyä kutsulinkillä.';
   }
   $('library-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
@@ -242,6 +252,7 @@ function renderRoom() {
   $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
     !chart?.rows.some(row => row.bars?.some(bar => bar.words.some(word => word.chord)));
   $('timing').disabled = !canEditSettings();
+  renderPublishing();
   updateQuickAvailability();
 }
 
@@ -300,7 +311,7 @@ function newRoom() {
 }
 
 async function createRoom() {
-  if (roomBusy || room || !root || !drive.connected || !player.duration) return;
+  if (roomBusy || room || !root || !drive.connected || !player.duration || isDraftSong(song.folder)) return;
   pauseLocal();
   roomBusy = true;
   roomError = '';
@@ -338,6 +349,9 @@ async function joinRoom(id, canJoin = () => true) {
   renderRoom();
   try {
     await next.join(id);
+    const sessionFolder = library.find(entry => entry.id === next.signal.song.id)?.folder ??
+      await drive.get(next.signal.song.id).catch(() => null);
+    if (isDraftSong(sessionFolder)) throw new Error('Sessio on käytettävissä vasta biisin julkaisun jälkeen.');
     if (!canJoin()) {
       next.close();
       return;
@@ -865,12 +879,26 @@ function seek(time, bar = null) {
   updateTime(false, false);
 }
 
+function applyPerformanceText() {
+  for (const kind of performanceTextKinds) {
+    const size = performanceTextSizes[kind];
+    const input = $('text-size-' + kind);
+    input.value = size;
+    input.setAttribute('aria-valuetext', size + ' prosenttia');
+    $('text-size-' + kind + '-value').textContent = size + ' %';
+    document.body.style.setProperty('--performance-' + kind, size / 100);
+  }
+  fitSheetTracks();
+  fitLyricTracks($('score'));
+}
+
 function setPerformance(active) {
   if (active) closeQuickEdit();
   if (active === document.body.classList.contains('performance')) return;
   document.body.classList.toggle('performance', active);
-  fitSheetTracks();
-  fitLyricTracks($('score'));
+  $('performance-text').hidden = !active;
+  if (!active) $('performance-text').open = false;
+  applyPerformanceText();
   renderTracks();
   updateQuickAvailability();
   $('performance').setAttribute('aria-pressed', active);
@@ -1382,6 +1410,7 @@ function setChartEditing(active) {
     visualEditor.closeBarMenu?.();
   }
   editingChart = active;
+  renderPublishing();
   document.body.classList.toggle('chart-editing', active);
   $('sheet').hidden = active || !$('score-panel').hidden;
   $('chart-edit-sheet').hidden = !active;
@@ -1625,6 +1654,42 @@ async function reorderTrack(track, index, focusHandle = false) {
   }
 }
 
+function renderPublishing() {
+  const draft = isDraftSong(song.folder) && canSeeSongFolder(song.folder, drive.viewerId);
+  $('song-draft').hidden = !draft;
+  $('publish-song').hidden = !draft;
+  $('publish-song').disabled = publishingSong || !drive.connected || Boolean(loadJob || room || editingChart) ||
+    !canUseFile(song.folder);
+}
+
+async function publishSong() {
+  const selected = song;
+  if ($('publish-song').disabled || !isDraftSong(selected.folder)) return;
+  const token = drive.token;
+  publishingSong = true;
+  renderPublishing();
+  try {
+    const [folder, viewer] = await Promise.all([drive.get(selected.id), drive.accountId()]);
+    if (drive.token !== token || !canSeeSongFolder(folder, viewer) || !canUseFile(folder)) {
+      throw new Error('Luonnosta ei voi julkaista tällä tilillä.');
+    }
+    const published = isDraftSong(folder)
+      ? await drive.setAppProperties(folder.id, { published: 'true', reenisDraftOwner: null })
+      : folder;
+    const entry = library.find(item => item.id === published.id);
+    if (entry) entry.folder = published;
+    if (song === selected) song.folder = published;
+    renderLibrary();
+    renderRoom();
+    notify('Biisi julkaistiin bändin kirjastoon.');
+  } catch (error) {
+    notify(friendlyError(error));
+  } finally {
+    publishingSong = false;
+    renderPublishing();
+  }
+}
+
 function renderSong() {
   if (!loadJob) setSongLoadStatus();
   $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
@@ -1650,13 +1715,16 @@ function renderLibrary() {
   $('drive-label').textContent = drive.connected ? (root?.name || 'Drive yhdistetty') : 'Yhdistä Drive';
   $('library-label').textContent = root?.name ?? (drive.connected ? 'Google Drive' : 'Demo');
   const term = $('search').value.trim().toLocaleLowerCase('fi');
-  const matches = library.filter(entry => entry.title.toLocaleLowerCase('fi').includes(term));
+  const matches = library.filter(entry => canSeeSongFolder(entry.folder, drive.viewerId) &&
+    entry.title.toLocaleLowerCase('fi').includes(term));
   $('songs').replaceChildren();
   for (const entry of matches) {
     const button = el('button', 'song-item');
     const logo = el('span');
     logo.append(icon('music'));
-    button.append(logo, el('span', '', entry.title));
+    button.append(logo);
+    if (isDraftSong(entry.folder)) button.append(el('span', 'draft-tag', 'Luonnos'));
+    button.append(el('span', '', entry.title));
     if (entry.id === song.id) button.setAttribute('aria-current', 'page');
     button.onclick = () => {
       $('library').close();
@@ -1735,9 +1803,11 @@ function openHome(push = false) {
 async function refreshLibrary() {
   const selected = root;
   if (!selected || !drive.connected) return;
+  const token = drive.token;
   const files = await drive.children(selected);
-  if (root !== selected) return;
-  library = files.filter(file => file.mimeType === FOLDER && nameKey(file.name) !== '_reenis' && file.appProperties?.reenisState !== 'importing')
+  if (files.some(isDraftSong)) await drive.accountId().catch(() => null);
+  if (root !== selected || drive.token !== token) return;
+  library = files.filter(file => canSeeSongFolder(file, drive.viewerId))
     .map(folder => ({ id: folder.id, title: songTitle(folder.name), folder }));
   renderLibrary();
 }
@@ -1767,8 +1837,7 @@ async function openSong(folder, promptIfMissing = true) {
   loadJob = job;
   renderPage();
   if (room?.role === 'guest') stopGuestAudio();
-  const title = songTitle(folder.name);
-  setSongLoadStatus('Ladataan biisiä ' + title + '…');
+  setSongLoadStatus('Ladataan biisiä…');
   player.pause();
   $('play').disabled = true;
   $('edit').disabled = true;
@@ -1778,6 +1847,13 @@ async function openSong(folder, promptIfMissing = true) {
   $('add-track').disabled = true;
   renderPracticeControls();
   try {
+    const token = drive.token;
+    folder = await drive.get(folder.id);
+    const viewer = isDraftSong(folder) ? await drive.accountId() : null;
+    if (job.signal.aborted || drive.token !== token) return;
+    if (!canSeeSongFolder(folder, viewer)) throw new Error('Biisiä ei löytynyt kirjastosta.');
+    const title = songTitle(folder.name);
+    setSongLoadStatus('Ladataan biisiä ' + title + '…');
     const files = await drive.children(folder);
     if (job.signal.aborted) return;
     const { configFile, sheetFile, lyricsFile } = findSongFiles(files);
@@ -1817,7 +1893,7 @@ async function openSong(folder, promptIfMissing = true) {
     };
     if (inputs.length) showProgress();
     await Promise.all(Array.from({ length: Math.min(3, inputs.length) }, loadTracks));
-    if (job.signal.aborted) return;
+    if (job.signal.aborted || drive.token !== token) return;
     const buffers = tracks.filter(Boolean);
     const missing = inputs.filter((_, index) => !tracks[index]).map(({ file }) => file.name);
     song = { ...data, id: folder.id, folder };
@@ -2091,7 +2167,7 @@ function openEditor(mode) {
   for (const id of ['import-chart', 'import-hint', 'chord', 'bar']) $(id).hidden = !creating;
   fillEditor(content);
   $('editor-title').textContent = creating ? 'Lisää biisi' : 'Biisin asetukset';
-  $('editor-submit').textContent = creating ? 'Tallenna Driveen' : 'Tallenna';
+  $('editor-submit').textContent = creating ? 'Tallenna luonnos' : 'Tallenna';
   $('editor-error').textContent = '';
   $('file-fields').hidden = !creating;
   $('capture').disabled = creating || !editableConfig || !player.duration;
@@ -2110,7 +2186,11 @@ async function createSong(data, audioFiles) {
   if (new Set(audioFiles.map(file => nameKey(file.name))).size !== audioFiles.length) {
     throw new Error('Anna jokaiselle äänitiedostolle oma nimi.');
   }
-  const signature = JSON.stringify([selected.id, data.title, audioFiles.map(file => [file.name, file.size, file.lastModified])]);
+  const ownerId = await drive.accountId();
+  const verifyTarget = () => {
+    if (root !== selected || drive.viewerId !== ownerId) throw new Error('Valitse sama Drive-tili ja kansio, jotta voit jatkaa tuontia.');
+  };
+  const signature = JSON.stringify([ownerId, selected.id, data.title, audioFiles.map(file => [file.name, file.size, file.lastModified])]);
   let draft = importDraft;
   if (!draft || draft.signature !== signature) {
     draft = { signature, importId: crypto.randomUUID(), buffers: [] };
@@ -2127,14 +2207,17 @@ async function createSong(data, audioFiles) {
   }
   if (!draft.folder) {
     const siblings = await drive.children(selected);
+    verifyTarget();
     draft.folder = siblings.find(file => file.appProperties?.reenisImport === draft.importId) ||
-      await drive.folder(data.title, selected.id, { reenisState: 'importing', reenisImport: draft.importId });
+      await drive.folder(data.title, selected.id, { reenisState: 'importing', reenisImport: draft.importId,
+        published: 'false', reenisDraftOwner: ownerId });
   }
   const known = await drive.children(draft.folder);
   for (const [index, file] of audioFiles.entries()) {
     if (known.some(entry => entry.appProperties?.reenisTrack === String(index))) continue;
     $('editor-submit').textContent = 'Lähetetään raita ' + (index + 1) + ' / ' + audioFiles.length;
     const mime = file.type || 'application/octet-stream';
+    verifyTarget();
     const saved = await drive.upload({ name: file.name, parents: [draft.folder.id], mimeType: mime, appProperties: { reenisTrack: String(index) } },
       file.type ? file : file.slice(0, file.size, mime));
     known.push({ ...saved, appProperties: { reenisTrack: String(index) } });
@@ -2142,17 +2225,16 @@ async function createSong(data, audioFiles) {
   $('editor-submit').textContent = 'Tallennetaan sanat ja soinnut';
   const settings = songSettings(data);
   const existing = findSongFiles(known);
+  verifyTarget();
   const configFile = await saveNamedFile(drive, draft.folder.id, existing.configFile, SETTINGS, jsonBlob(settings));
+  verifyTarget();
   const sheetFile = await saveNamedFile(drive, draft.folder.id, existing.sheetFile, SHEET, reenisChartBlob(data.chart));
   for (const [index, track] of draft.buffers.entries()) {
     track.id = known.find(file => file.appProperties?.reenisTrack === String(index))?.id;
   }
-  const folder = await (await drive.request('/files/' + draft.folder.id, {
-    fields: 'id,name,parents,driveId,isAppAuthorized,capabilities(canAddChildren,canRename)', supportsAllDrives: true
-  }, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ appProperties: { reenisState: 'ready' } })
-  })).json();
+  verifyTarget();
+  const folder = await drive.setAppProperties(draft.folder.id, { reenisState: 'ready' });
+  verifyTarget();
   cancelAnimationFrame(frame);
   song = { ...data, title: songTitle(folder.name), id: folder.id, folder, trackSettings: {} };
   songStorage = { configFile, sheetFile, lyricsFile: sheetFile, settings };
@@ -2162,7 +2244,7 @@ async function createSong(data, audioFiles) {
   importDraft = null;
   if (!library.some(entry => entry.id === folder.id)) library.push({ id: folder.id, title: songTitle(folder.name), folder });
   renderSong();
-  notify('”' + song.title + '” tallennettiin Driveen.');
+  notify('”' + song.title + '” tallennettiin luonnokseksi.');
 }
 
 function updateSongName() {
@@ -2287,13 +2369,10 @@ async function restoreSongFromUrl() {
       if (matches.length > 1 && !route.id) throw new Error('Kansiossa on samalla nimellä useampi biisi. Valitse biisi kirjastosta.');
       folder = (route.id ? library.find(entry => entry.id === route.id) : matches[0])?.folder;
     } else {
-      folder = library.find(entry => entry.id === route.id)?.folder ?? await drive.get(route.id);
+      folder = { id: route.id };
     }
     if (token !== drive.token || href !== location.href || song.id || loadJob) return;
-    if (folder?.mimeType !== FOLDER || folder.trashed || nameKey(folder.name) === '_reenis' ||
-        folder.appProperties?.reenisState === 'importing') {
-      throw new Error('Linkin biisikansiota ei löydy.');
-    }
+    if (!folder) throw new Error('Linkin biisikansiota ei löydy.');
     await openSong(folder, false);
   } catch (error) {
     if (!song.id && !loadJob && href === location.href) {
@@ -2337,7 +2416,10 @@ async function authorize(extended = false) {
   try {
     $('drive-error').textContent = '';
     await drive.authorize(config.clientId, extended);
-    if (song.id === 'demo') openHome();
+    if (isDraftSong(song.folder)) {
+      const viewer = await drive.accountId().catch(() => null);
+      if (!canSeeSongFolder(song.folder, viewer)) openHome();
+    } else if (song.id === 'demo') openHome();
     renderDriveDialog();
     renderLibrary();
     await restoreDriveSelection();
@@ -2473,7 +2555,20 @@ $('library-button').onclick = () => {
   else $('search').focus();
   refreshLibrary().catch(error => notify(friendlyError(error)));
 };
+$('publish-song').onclick = () => void publishSong();
 $('new-song').onclick = () => { $('library').close(); beginImport(); };
+for (const kind of performanceTextKinds) {
+  $('text-size-' + kind).oninput = event => {
+    performanceTextSizes[kind] = Number(event.currentTarget.value);
+    writeLocal(performanceTextKey, performanceTextSizes);
+    applyPerformanceText();
+  };
+}
+$('text-size-reset').onclick = () => {
+  for (const kind of performanceTextKinds) performanceTextSizes[kind] = 100;
+  writeLocal(performanceTextKey, performanceTextSizes);
+  applyPerformanceText();
+};
 $('performance').onclick = () => setPerformance(!document.body.classList.contains('performance'));
 $('lyrics-view').onclick = () => setSongView(false);
 $('score-view').onclick = () => {
@@ -2760,6 +2855,11 @@ $('export').onclick = async function () {
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') &&
       document.body.classList.contains('performance')) {
+    if ($('performance-text').open) {
+      $('performance-text').open = false;
+      $('performance-text').querySelector('summary').focus();
+      return;
+    }
     setPerformance(false);
     $('performance').focus();
     return;

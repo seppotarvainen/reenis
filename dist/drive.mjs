@@ -39,6 +39,31 @@ export class Drive {
     return Boolean(this.token && Date.now() < this.expires);
   }
 
+  get viewerId() {
+    return this.connected && this.account?.token === this.token ? this.account.id : null;
+  }
+
+  async accountId() {
+    if (!this.connected) throw new Error('Yhdistä Google Drive uudelleen.');
+    if (this.account?.token === this.token) return this.account.promise;
+    const account = { token: this.token, id: null };
+    this.account = account;
+    account.promise = this.request('/about', { fields: 'user(permissionId)' }, { cache: 'no-store' })
+      .then(response => response.json())
+      .then(({ user }) => {
+        if (this.token !== account.token || typeof user?.permissionId !== 'string' || !user.permissionId) {
+          throw new Error('Google-tiliä ei voitu tunnistaa.');
+        }
+        account.id = user.permissionId;
+        return account.id;
+      })
+      .catch(error => {
+        if (this.account === account) this.account = null;
+        throw error;
+      });
+    return account.promise;
+  }
+
   restoreAuthorization(clientId) {
     if (!clientId) return false;
     try {
@@ -92,6 +117,7 @@ export class Drive {
     this.expires = 0;
     this.canReadAll = false;
     this.keys.clear();
+    this.account = null;
     try { sessionStorage.removeItem(authorizationKey); } catch { /* Storage may be unavailable. */ }
   }
 
@@ -169,7 +195,7 @@ export class Drive {
   }
 
   async get(id) {
-    const file = await (await this.request('/files/' + id, { fields, supportsAllDrives: true })).json();
+    const file = await (await this.request('/files/' + id, { fields, supportsAllDrives: true }, { cache: 'no-store' })).json();
     if (file.resourceKey) this.keys.set(file.id, file.resourceKey);
     return file;
   }
