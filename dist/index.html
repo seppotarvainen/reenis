@@ -6,7 +6,6 @@
   <meta name="description" content="Bändin treenisoitin, mikseri ja sointusivu.">
   <meta name="theme-color" content="#101419">
   <title>reenis — bändin treenisoitin</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff9c57'/%3E%3Cpath d='M7 16h3l2-5 4 11 3-13 3 7h3' fill='none' stroke='%23111419' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <script>
     const songPath = location.pathname.match(/^(.*\/)[A-Za-z0-9_-]+\/[^/.]+\/?$/);
     if (songPath && location.protocol !== 'file:') {
@@ -15,6 +14,12 @@
       document.head.append(base);
     }
   </script>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./reenis-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./reenis-192.png">
+  <meta name="apple-mobile-web-app-title" content="reenis">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -198,6 +203,7 @@
           <a class="button" id="home-demo" href="#demo"><svg class="row-icon" aria-hidden="true" viewBox="0 0 24 24">
           <path d="M7 4v16l13-8z"/></svg>Kokeile demoa</a>
         </div>
+        <button id="install-home" class="install-link" type="button" hidden>Asenna reenis</button>
         <small class="drive-note" id="drive-note" hidden>Automaattinen kansioluku vaatii Google Drivessa kaikkien tiedostojen lukuoikeuden.</small>
       </div>
     </section>
@@ -315,6 +321,7 @@
         <button class="button small" id="library-button" aria-haspopup="dialog"><span data-icon="library"></span>Biisikirjasto</button>
         <button class="button small" id="ensemble-button" aria-haspopup="dialog"><span data-icon="ensemble"></span>Yhteissoitto</button>
         <button class="button small drive-button" id="drive-button"><span data-icon="drive"></span><span id="drive-label">Yhdistä Drive</span></button>
+        <button id="install-menu" class="button small" type="button" hidden>Asenna reenis</button>
         <button class="button small" id="help-button" type="button" aria-label="Käyttöohje" title="Käyttöohje" aria-haspopup="dialog">Käyttöohje</button>
         <button id="restart" class="button small restart" aria-label="Palaa alkuun" title="Palaa alkuun" ><span data-icon="restart"></span>Alkuun</button>
         <div class="chart-footer"><label><input type="checkbox" id="follow" checked> Seuraa toistoa</label><span id="bar-status"></span></div>
@@ -335,6 +342,7 @@
       <section>
         <h3>Treenaa</h3>
         <p>Avaa <strong>•••</strong> biisin nimen vierestä, kun haluat muokata biisiä, vaihtaa asetuksia, säätää sisäänlaskua tai aloittaa yhteissoiton. Puhelimessa mikseri on omalla välilehdellään. Laajennuskuvake avaa soittotilan.</p>
+        <p>Valitse etusivulta tai •••-valikosta <strong>Asenna reenis</strong>. Avaa sovellus sen omasta kuvakkeesta verkossa ennen ensimmäistä offline-käyttöä. iPhonessa ja iPadissa selaimen kopiot eivät välttämättä näy erikseen asennetussa sovelluksessa.</p>
         <p><strong>Offline-biisit</strong> löytyvät etusivulta ja kirjastosta. Avaa julkaistu biisi verkossa ja valitse <strong>Tallenna offline</strong> jokaiselle treenibiisille. Päivitä kopio samalla painikkeella muutosten jälkeen. Testaa ennen treenejä avaamalla Reenis lentotilassa samassa selaimessa. Selaintietojen tyhjennys poistaa kopiot.</p>
         <p>Välilyönti käynnistää ja pysäyttää toiston. Klikkaa tahtia siirtyäksesi siihen. A ja B rajaavat silmukan. Kun valitset tahdin toiston ollessa pysäytettynä, A merkitsee tahdin alun ja B tahdin lopun. Klikkaa osion otsikkoa valitaksesi koko osion ja uudelleen poistaaksesi silmukan. Voit hidastaa tempoa 5 prosenttiyksikön askelin (50–100 %) ja ottaa käyttöön sisäänlaskun.</p>
         <p><strong>Asetukset</strong>-ikkunassa voit vaihtaa biisin nimen, tempon ja ensimmäisen tahdin aloitusajan. Rivityksessä voit käyttää sointusivun alkuperäisiä rivejä tai valita 1, 2 tai 4 tahtia riville. Drive-biisin nimen muutos vaihtaa myös biisikansion nimen.</p>
@@ -379,9 +387,20 @@
       <p id="ensemble-error" class="form-error" role="alert"></p>
     </div>
   </dialog>
+  <dialog id="install" aria-labelledby="install-title">
+    <div class="library-panel">
+      <div class="dialog-head"><h2 id="install-title">Asenna reenis</h2><button class="icon-button" data-close="install" data-icon="close" aria-label="Sulje"></button></div>
+      <p id="install-instructions"></p>
+      <p class="hint">Avaa reenis uudesta kuvakkeesta verkkoyhteyden ollessa päällä. Tallenna treenibiisit siellä valitsemalla ••• → Tallenna offline. Tarkista valmius kohdasta Offline-biisit.</p>
+    </div>
+  </dialog>
   <dialog id="offline" aria-labelledby="offline-title">
     <div class="library-panel">
       <div class="dialog-head"><h2 id="offline-title">Offline-biisit</h2><button class="icon-button" data-close="offline" aria-label="Sulje" data-icon="close"></button></div>
+      <div class="offline-check">
+        <p id="shell-status" role="status">Tarkistetaan offline-valmiutta…</p>
+        <button class="button small" id="check-offline" type="button">Tarkista</button>
+      </div>
       <p class="hint">Kopiot toimivat tässä selaimessa ilman Google-tiliä. Poistaminen koskee vain tätä laitetta.</p>
       <p id="offline-status" role="status"></p>
       <div id="offline-list"></div>

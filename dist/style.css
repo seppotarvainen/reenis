@@ -629,7 +629,7 @@ body.landing{background:#101419}
 
 .performance .song-actions { display: contents; }
 #library #library-more { display: none; }
-#options.library-options > :not(#ensemble-button, #drive-button, #help-button) { display:none; }
+#options.library-options > :not(#ensemble-button, #drive-button, #help-button, #install-menu) { display:none; }
 #menu #restart { height:auto; }
 #menu .count-tools input { padding:0; }
 .session-guest #options .count-tools { display:none; }
@@ -648,3 +648,10 @@ body.landing{background:#101419}
   .loop-point.marked span { display:inline; }
 }
 #options #publish-song { color:var(--mint); border-color:currentColor; }
+
+.install-link { margin-top:14px; padding:10px 16px; border:0; color:var(--mint); background:none; font-size:.94rem; font-weight:650; }
+.install-link:hover { text-decoration:underline; }
+.offline-check { display:flex; gap:12px; align-items:center; justify-content:space-between; border-block:1px solid var(--line); padding-block:10px; font-size:.94rem; }
+#shell-status[data-ready="true"] { color:var(--mint); }
+#shell-status[data-ready="false"] { color:var(--orange); }
+@media(max-height:550px) and (min-width:630px){ .install-link,.drive-note { grid-column:2; margin-top:0; } }

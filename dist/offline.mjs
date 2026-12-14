@@ -43,23 +43,42 @@ export function storeOfflineSong({ id, data, tracks }) {
   });
 }
 
+const base = new URL('.', import.meta.url);
+const workerURL = new URL('sw.js', base);
+const version = new URL(import.meta.url).search;
+
 export async function prepareOffline() {
+  if (!globalThis.navigator?.serviceWorker || !globalThis.indexedDB || !version) return false;
   let timeout;
   try {
-    return await Promise.race([registerShell(), new Promise(resolve => {
-      timeout = setTimeout(() => resolve(false), 30000);
-    })]);
-  } finally { clearTimeout(timeout); }
+    const sw = navigator.serviceWorker;
+    const existing = await sw.getRegistration(base.href);
+    const valid = registration => registration?.scope === base.href &&
+      registration.active?.scriptURL === workerURL.href;
+    // An installed app must start even when an update check cannot reach Pages.
+    if (valid(existing)) {
+      if (navigator.onLine !== false) void existing.update().catch(() => {});
+      return true;
+    }
+    await sw.register(workerURL, { updateViaCache: 'none' });
+    return valid(await Promise.race([sw.ready, new Promise(resolve => {
+      timeout = setTimeout(() => resolve(null), 30000);
+    })]));
+  } catch { return false; }
+  finally { clearTimeout(timeout); }
 }
 
-async function registerShell() {
-  if (!globalThis.navigator?.serviceWorker || !globalThis.indexedDB) return false;
-  const current = new URL(import.meta.url);
-  if (!current.searchParams.has('v')) return false;
-  const url = new URL('./sw.js', current);
+export async function checkShell(repair = false) {
+  const worker = globalThis.navigator?.serviceWorker?.controller;
+  if (!worker || worker.scriptURL !== workerURL.href) return false;
+  const channel = new MessageChannel();
+  let timeout;
   try {
-    const registration = await navigator.serviceWorker.register(url, { updateViaCache: 'none' });
-    const ready = await navigator.serviceWorker.ready;
-    return ready.scope === registration.scope && ready.active?.scriptURL === url.href;
+    return await new Promise(resolve => {
+      timeout = setTimeout(() => resolve(false), repair ? 30000 : 4000);
+      channel.port1.onmessage = event => resolve(event.data?.ready === true);
+      worker.postMessage({ type: 'check-shell', version, repair }, [channel.port2]);
+    });
   } catch { return false; }
+  finally { clearTimeout(timeout); channel.port1.close(); }
 }

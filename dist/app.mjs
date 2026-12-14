@@ -1,4 +1,4 @@
-import { prepareOffline, storeOfflineSong, offlineSong, offlineSongs, removeOfflineSong } from './offline.mjs';
+import { prepareOffline, checkShell, storeOfflineSong, offlineSong, offlineSongs, removeOfflineSong } from './offline.mjs';
 import { quickChartSource, dragQuickChord } from './chart-quick.mjs';
 import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, activeBandSession, SESSION_NAME,
@@ -1778,7 +1778,10 @@ function renderLibrary() {
 
 function renderPage() {
   const home = !song.id && !loadJob;
-  const onLibrary = home && drive.connected && Boolean(root);
+  const noNetwork = globalThis.navigator?.onLine === false;
+  const onLibrary = home && !noNetwork && drive.connected && Boolean(root);
+  $('home-drive').hidden = noNetwork;
+  $('home-offline').classList.toggle('primary', noNetwork);
   const destination = onLibrary ? $('home-library') : $('library');
   const panel = $('library-panel');
   if (panel.parentElement !== destination) destination.append(panel);
@@ -1790,7 +1793,7 @@ function renderPage() {
   $('library-more').hidden = !onLibrary;
   if (home || loadJob) setMixerView(false);
   if (onLibrary || !home) endIntro();
-  $('drive-note').hidden = !config.clientId || drive.connected;
+  $('drive-note').hidden = noNetwork || !config.clientId || drive.connected;
   $('home-drive-label').textContent = drive.connected ? 'Valitse reenis-kansio' :
     readLocal(folderKey)?.id ? 'Yhdistä Drive uudelleen' : 'Yhdistä Drive';
   document.body.classList.toggle('landing', home && !onLibrary);
@@ -1824,6 +1827,7 @@ function openHome(push = false) {
   updateSongUrl(null, { hash: '', push });
   $('search').value = '';
   showSongSelection(emptySong);
+  if (globalThis.navigator?.onLine === false) void showOfflineSongs();
 }
 
 async function refreshLibrary() {
@@ -1873,7 +1877,7 @@ async function saveOfflineCopy() {
   button.disabled = true;
   button.textContent = 'Tallennetaan…';
   try {
-    if (!await shellReady) {
+    if (!await shellReady || !await checkShell(true)) {
       shellReady = prepareOffline();
       throw new Error('Sovellusta ei saatu talteen. Avaa julkaistu Reenis verkossa tavallisessa selainikkunassa ja yritä uudelleen.');
     }
@@ -1904,8 +1908,10 @@ async function showOfflineSongs() {
   list.replaceChildren();
   status.textContent = 'Haetaan kopioita…';
   if (!$('offline').open) $('offline').showModal();
+  const catalogue = offlineSongs();
+  void showReadiness(false, catalogue);
   try {
-    const songs = await offlineSongs();
+    const songs = await catalogue;
     status.textContent = songs.length ? '' : 'Avaa julkaistu biisi Drivesta ja valitse Tallenna offline.';
     for (const { id, title, count, saved } of songs.sort((a,b) => a.title.localeCompare(b.title, 'fi'))) {
       const row = el('div', 'offline-row');
@@ -3085,22 +3091,112 @@ rhythm.onclick=()=>{
 };
 $('home-demo').addEventListener('click',endIntro);
 
+function setupInstallation() {
+  const display = window.matchMedia?.('(display-mode: standalone)');
+  const buttons = [$('install-home'), $('install-menu')];
+  let pending;
+  let installed = false;
+  function refresh() {
+    const hide = installed || display?.matches || globalThis.navigator?.standalone === true;
+    for (const button of buttons) button.hidden = Boolean(hide);
+  }
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    pending = event;
+    refresh();
+  });
+  window.addEventListener('appinstalled', () => {
+    installed = true;
+    pending = null;
+    refresh();
+    notify('Avaa reenis nyt laitteen omasta kuvakkeesta ja tallenna offline-biisit siellä.');
+  });
+  display?.addEventListener?.('change', refresh);
+  async function install() {
+    if (pending) {
+      const prompt = pending;
+      pending = null;
+      try {
+        await prompt.prompt();
+        return;
+      } catch { /* Fall back to the browser's own install menu. */ }
+    }
+    const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('install-instructions').textContent = apple
+      ? 'Avaa reenis Safarissa. Valitse Jaa → Lisää Koti-valikkoon. Jos näet valinnan Avaa verkkoappina, ota se käyttöön ja napauta Lisää.'
+      : /Android/.test(navigator.userAgent)
+        ? 'Avaa reenis Chromessa. Valitse ⋮ → Lisää aloitusnäyttöön tai Asenna ja luo pikakuvake ja valitse Asenna.'
+        : 'Avaa selaimen valikko ja valitse Asenna sovellus tai Asenna sivu sovelluksena. Macin Safarissa valitse Arkisto → Lisää Dockiin.';
+    $('install').showModal();
+  }
+  for (const button of buttons) button.onclick = install;
+  refresh();
+}
+
+let checkNumber = 0;
+async function showReadiness(repair = false, catalogue) {
+  const number = ++checkNumber;
+  const label = $('shell-status');
+  const button = $('check-offline');
+  button.disabled = true;
+  label.textContent = 'Tarkistetaan offline-valmiutta…';
+  delete label.dataset.ready;
+  try {
+    if (repair) shellReady = prepareOffline();
+    const [available, songs] = await Promise.all([shellReady, catalogue ?? offlineSongs()]);
+    const ready = available && await checkShell(repair && navigator.onLine !== false);
+    if (number !== checkNumber) return;
+    label.dataset.ready = String(ready);
+    label.textContent = ready
+      ? 'Valmis offline-käyttöön · ' + songs.length + (songs.length === 1 ? ' biisi' : ' biisiä')
+      : 'Offline-käynnistystä ei voitu varmistaa. Tarkista uudelleen verkossa.';
+  } catch {
+    if (number === checkNumber) label.textContent = 'Laitteen tallennustilaa ei voitu tarkistaa.';
+  } finally {
+    if (number === checkNumber) button.disabled = false;
+  }
+}
+$('check-offline').onclick = () => showReadiness(true);
+globalThis.navigator?.serviceWorker?.addEventListener?.('controllerchange', () => {
+  if ($('offline').open) void showReadiness();
+});
+setupInstallation();
+
+const offlineStart = globalThis.navigator?.onLine === false || document.documentElement.dataset.offlineStart === 'true';
 const connected = drive.restoreAuthorization(config.clientId);
-if (config.clientId && globalThis.navigator?.onLine !== false) void drive.prepareIdentity().catch(() => {});
+if (config.clientId && !offlineStart) void drive.prepareIdentity().catch(() => {});
 if (location.hash === '#demo') openDemo();
 else showSongSelection(emptySong);
 if (location.hash === '#nuotit') setSongView(true);
 inviteId = roomId(new URLSearchParams(location.hash.slice(1)).get('yhteissoitto') ?? '');
-if (connected && globalThis.navigator?.onLine !== false) {
+if (offlineStart) {
+  if (!song.id) void showOfflineSongs();
+} else if (connected) {
   void restoreDriveSelection().then(() => {
     if (inviteId) showEnsemble();
   });
 } else if (inviteId) showEnsemble();
 
+window.addEventListener('offline', () => {
+  if (song.id || loadJob || room || editingChart || document.querySelector('dialog[open]')) return;
+  renderPage();
+  void showOfflineSongs();
+});
+
 window.addEventListener('online', () => {
   shellReady = prepareOffline();
+  if (!song.id && !loadJob) renderPage();
+  if ($('offline').open) void showReadiness(true);
   if (config.clientId) void drive.prepareIdentity().catch(() => {});
   if (drive.connected && !song.id && !loadJob && !room && !$('offline').open) void restoreDriveSelection();
+});
+
+$('offline').addEventListener('close', () => {
+  // A local song click starts loading before the dialog's close event fires.
+  if (navigator.onLine !== false && drive.connected && !root && !song.id && !loadJob && !room) {
+    void restoreDriveSelection();
+  }
 });
 
 window.addEventListener('popstate', () => {
@@ -3110,6 +3206,7 @@ window.addEventListener('popstate', () => {
   if (location.hash === '#demo') openDemo();
   else {
     showSongSelection(emptySong);
-    void restoreDriveSelection();
+    if (globalThis.navigator?.onLine === false) void showOfflineSongs();
+    else if (drive.connected) void restoreDriveSelection();
   }
 });

@@ -58,18 +58,22 @@ test('Drive requests both grants together, rejects partial access and remembers 
   assert.equal(localStorage.getItem(key), null);
 });
 
-test('offline reload serves the app and versioned modules but never Drive requests', async () => {
+test('offline reload, cache checks and repair stay within the Pages project', async () => {
   const worker = readFileSync(new URL('../dist/sw.js', import.meta.url), 'utf8');
   const handlers = {};
   const scope = 'https://band.github.io/reenis/';
   const cached = new Map();
-  const self = { registration: { scope }, addEventListener(name, handler) { handlers[name] = handler; } };
-  const caches = {
-    open: async () => ({ addAll: async requests => requests.forEach(req => cached.set(req.url, req.url)) }),
-    match: async key => cached.get(key)
+  const self = { registration: { scope }, skipWaiting: async () => {}, addEventListener(name, handler) { handlers[name] = handler; } };
+  const lookup = async key => cached.get(key)?.clone();
+  const cache = {
+    addAll: async requests => requests.forEach(req => cached.set(req.url,
+      new Response(req.url.endsWith('/index.html') ? '<html lang="fi"><script src="./app.mjs?v=1"></script>' : req.url))),
+    match: lookup,
+    keys: async () => [...cached.keys()].map(url => ({ url }))
   };
-  vm.runInNewContext(worker.replace('/* build */ null', '{"version":"1","files":["app.mjs?v=1"]}'),
-    { self, URL, Request, AbortSignal, caches, fetch: async () => { throw Error('offline'); } });
+  const caches = { open: async () => cache, match: lookup };
+  vm.runInNewContext(worker.replace('/* build */ null', '{"version":"?v=1","files":["app.mjs?v=1","manifest.webmanifest"]}'),
+    { self, URL, Request, Response, AbortSignal, caches, fetch: async () => { throw Error('offline'); } });
   let installing;
   handlers.install({ waitUntil(promise) { installing = promise; } });
   await installing;
@@ -78,9 +82,38 @@ test('offline reload serves the app and versioned modules but never Drive reques
     handlers.fetch({ request: { url, mode, method: 'GET' }, respondWith(value) { result = value; } });
     return result;
   }
-  assert.equal(await load(scope, 'navigate'), scope + 'index.html');
-  assert.equal(await load(scope + 'folder/song', 'navigate'), scope + 'index.html');
-  assert.equal(await load(scope + 'app.mjs?v=1'), scope + 'app.mjs?v=1');
+  async function check(repair = false) {
+    let pending, answer;
+    handlers.message({ data: {type:'check-shell', version:'?v=1', repair},
+      ports: [{postMessage(message) {answer = message;}}], waitUntil(job) { pending = job; } });
+    await pending;
+    return answer.ready;
+  }
+  assert.equal(await check(), true);
+  for (const url of [scope, scope + 'folder/song']) {
+    assert.match(await (await load(url, 'navigate')).text(), /data-offline-start="true"/);
+  }
+  assert.equal(await (await load(scope + 'app.mjs?v=1')).text(), scope + 'app.mjs?v=1');
   assert.equal(load('https://www.googleapis.com/drive/v3/files'), undefined);
   assert.equal(load(scope + 'app.mjs?v=2'), undefined);
+  assert.equal(load('https://band.github.io/other/', 'navigate'), undefined);
+  cached.delete(scope + 'app.mjs?v=1');
+  assert.equal(await check(), false);
+  assert.equal(await check(true), true);
+});
+
+test('app starts at its own project root with correctly sized icons', () => {
+  const file = name => readFileSync(new URL('../dist/' + name, import.meta.url));
+  const manifest = JSON.parse(file('manifest.webmanifest'));
+  const root = 'https://band.github.io/reenis/';
+  for (const key of ['scope','start_url','id']) {
+    assert.equal(new URL(manifest[key], root + 'manifest.webmanifest').href, root);
+  }
+  assert.equal(manifest.display, 'standalone');
+  assert.match(file('index.html').toString(), /rel="manifest" href=".\/manifest.webmanifest"/);
+  for (const size of [180,192,512]) {
+    const png = file('reenis-' + size + '.png');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
 });
