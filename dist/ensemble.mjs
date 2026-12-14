@@ -1,6 +1,7 @@
 import { FOLDER } from './drive.mjs';
 import { namedFile, jsonBlob } from './song-files.mjs';
 
+export const playbackRates = Array.from({ length: 11 }, (_, i) => (20 - i) / 20);
 export const SESSION_NAME = 'sessio.json';
 const SESSION_POINTER = 'reenisSessio';
 
@@ -77,7 +78,7 @@ export function readSignal(signal) {
   const command = signal.command;
   const bounded = value => Number.isFinite(value) && value >= 0 && value <= signal.song.duration;
   if (!command || !['ready', 'play', 'pause', 'ended'].includes(command.mode) || !bounded(command.position) ||
-      (command.mode === 'play' && (!Number.isFinite(command.startAt) || ![1, .75, .5].includes(command.rate))) ||
+      (command.mode === 'play' && (!Number.isFinite(command.startAt) || !playbackRates.includes(command.rate))) ||
       (command.loop && (!bounded(command.loop.start) || !bounded(command.loop.end) ||
         command.loop.end - command.loop.start < .099999)) ||
       (command.count && (!Number.isFinite(command.count.duration) || command.count.duration <= 0 ||

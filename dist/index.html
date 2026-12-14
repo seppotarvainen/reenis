@@ -35,8 +35,10 @@
         <p>Treenaa bändin biisejä omassa tahdissasi. Soita raitojen mukana, seuraa sointuja tai nuotteja ja liity bändin yhteissoittoon.</p>
         <div class="home-actions">
           <button class="button primary" id="home-drive" type="button"><span data-icon="drive"></span><span id="home-drive-label">Yhdistä Drive</span></button>
+          <button class="button" id="home-offline" aria-haspopup="dialog">Offline-biisit</button>
           <a class="button" id="home-demo" href="#demo">Kokeile demoa</a>
         </div>
+        <small class="drive-note" id="drive-note" hidden>Automaattinen kansioluku vaatii Google Drivessa kaikkien tiedostojen lukuoikeuden.</small>
       </div>
     </section>
     <section class="home-library" id="home-library" aria-labelledby="library-title" hidden></section>
@@ -69,6 +71,7 @@
         <div class="card-head">
           <div class="heading-icon"><span data-icon="music"></span><h2 id="chart-title">Sanat ja soinnut</h2></div>
           <div class="chart-actions">
+            <button type="button" class="button small" id="offline-save" hidden>Tallenna offline</button>
             <button class="button small" id="timing" type="button" aria-haspopup="dialog"><span data-icon="sliders"></span>Asetukset</button>
             <button class="button small" id="edit"><span data-icon="edit"></span>Muokkaa</button>
             <button class="button small" id="chart-import" aria-haspopup="dialog"><span data-icon="plus"></span>Tuo</button>
@@ -144,11 +147,7 @@
         </div>
         <div class="tempo-tools">
           <label for="speed">Tempo</label>
-          <select id="speed">
-            <option value="1">1×</option>
-            <option value=".75">0,75×</option>
-            <option value=".5">0,5×</option>
-          </select>
+          <select id="speed"></select>
           <output id="speed-note" for="speed" role="status"></output>
         </div>
       </div>
@@ -163,7 +162,8 @@
       </section>
       <section>
         <h3>Treenaa</h3>
-        <p>Välilyönti käynnistää ja pysäyttää toiston. Klikkaa tahtia siirtyäksesi siihen. A ja B rajaavat silmukan. Kun valitset tahdin toiston ollessa pysäytettynä, A merkitsee tahdin alun ja B tahdin lopun. Klikkaa osion otsikkoa valitaksesi koko osion ja uudelleen poistaaksesi silmukan. Valitse tarvittaessa hitaampi tempo ja sisäänlasku.</p>
+        <p><strong>Offline-biisit</strong> löytyvät etusivulta ja kirjastosta. Avaa julkaistu biisi verkossa ja valitse <strong>Tallenna offline</strong> jokaiselle treenibiisille. Päivitä kopio samalla painikkeella muutosten jälkeen. Testaa ennen treenejä avaamalla Reenis lentotilassa samassa selaimessa. Selaintietojen tyhjennys poistaa kopiot.</p>
+        <p>Välilyönti käynnistää ja pysäyttää toiston. Klikkaa tahtia siirtyäksesi siihen. A ja B rajaavat silmukan. Kun valitset tahdin toiston ollessa pysäytettynä, A merkitsee tahdin alun ja B tahdin lopun. Klikkaa osion otsikkoa valitaksesi koko osion ja uudelleen poistaaksesi silmukan. Voit hidastaa tempoa 5 prosenttiyksikön askelin (50–100 %) ja ottaa käyttöön sisäänlaskun.</p>
         <p><strong>Asetukset</strong>-ikkunassa voit vaihtaa biisin nimen, tempon ja ensimmäisen tahdin aloitusajan. Rivityksessä voit käyttää sointusivun alkuperäisiä rivejä tai valita 1, 2 tai 4 tahtia riville. Drive-biisin nimen muutos vaihtaa myös biisikansion nimen.</p>
         <p>Mikserin soitinkuvake mykistää raidan. <strong>Soittotila</strong> suurentaa sointusivun. <strong>Tekstin koko</strong> säätää sanat, soinnut ja merkinnät erikseen ja muistaa valinnat tässä selaimessa. <strong>Nuotit</strong> näyttää MIDI-raidan, jos sellainen on liitetty mikserissä.</p>
       </section>
@@ -204,6 +204,14 @@
         </div>
       </div>
       <p id="ensemble-error" class="form-error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog id="offline" aria-labelledby="offline-title">
+    <div class="library-panel">
+      <div class="dialog-head"><h2 id="offline-title">Offline-biisit</h2><button class="icon-button" data-close="offline" aria-label="Sulje" data-icon="close"></button></div>
+      <p class="hint">Kopiot toimivat tässä selaimessa ilman Google-tiliä. Poistaminen koskee vain tätä laitetta.</p>
+      <p id="offline-status" role="status"></p>
+      <div id="offline-list"></div>
     </div>
   </dialog>
   <dialog id="library" aria-labelledby="library-title">
@@ -333,8 +341,11 @@
     <div class="library-panel">
       <div class="dialog-head"><h2 id="drive-title">Google Drive</h2><button type="button" class="icon-button" data-close="drive-dialog" aria-label="Sulje" data-icon="close"></button></div>
       <p class="hint" id="drive-state"></p>
-      <div class="drive-actions"><button type="button" class="button primary" id="authorize">Yhdistä Google-tili</button><button type="button" class="button" id="pick-root">Valitse kansio</button><button type="button" class="button" id="make-root">Luo reenis-kansio</button><button type="button" class="button" id="allow-read">Ota käyttöön automaattinen kansioluku</button><button type="button" class="button" id="disconnect">Katkaise yhteys</button></div>
-      <p class="hint">Voit lisätä raidat, MIDI-tiedostot ja config.jsonin suoraan biisikansioon. Reenis käyttää sheet.reenis.json-tiedostoa tai tuo sanat tiedostosta sanat.md tai sanat.txt. Ensimmäinen tallennus reeniksessä luo oman sheetin. Rajatuilla oikeuksilla avaa uudet tiedostot Google-valitsimessa.</p>
+      <div class="drive-actions"><button type="button" class="button primary" id="authorize">Yhdistä Drive</button><button type="button" class="button primary" id="pick-root">Valitse reenis-kansio</button><button type="button" class="button" id="make-root">Luo reenis-kansio</button><button type="button" class="button" id="disconnect">Katkaise yhteys</button></div>
+      <label id="remember-row" hidden><span><input type="checkbox" id="remember-device"> Muista yhteys tällä omalla laitteella</span>
+        <small>Säilytä Drive-tunnus tässä selaimessa Googlen myöntämän istunnon ajan myös välilehden sulkemisen jälkeen. Käytä vain, jos luotat kaikkiin saman verkkotunnuksen sivuihin.</small>
+      </label>
+      <p class="hint">Voit lisätä raidat, MIDI-tiedostot ja config.jsonin suoraan biisikansioon. Reenis käyttää sheet.reenis.json-tiedostoa tai tuo sanat tiedostosta sanat.md tai sanat.txt. Ensimmäinen tallennus reeniksessä luo oman sheetin.</p>
       <div id="drive-error" class="form-error" role="alert"></div>
     </div>
   </dialog>

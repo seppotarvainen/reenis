@@ -1,7 +1,8 @@
+import { prepareOffline, storeOfflineSong, offlineSong, offlineSongs, removeOfflineSong } from './offline.mjs';
 import { quickChartSource, dragQuickChord } from './chart-quick.mjs';
 import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, activeBandSession, SESSION_NAME,
-  projectRoom, roomId, roomLink, leadTime } from './ensemble.mjs';
+  projectRoom, roomId, roomLink, leadTime, playbackRates } from './ensemble.mjs';
 import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
 import { loopRange, trackIcons, trackColors, trackAppearance, beatPulse,
@@ -221,7 +222,7 @@ function renderRoom() {
   $('ensemble-setup').hidden = active;
   $('ensemble-controls').hidden = !active;
   $('ensemble-drive').hidden = drive.connected;
-  $('ensemble-create').disabled = roomBusy || !drive.connected || !root || !player.duration || isDraftSong(song.folder) ||
+  $('ensemble-create').disabled = roomBusy || !drive.connected || !root || !player.duration || song.offline || isDraftSong(song.folder) ||
     Boolean(loadJob || tempoJob) || root?.capabilities?.canAddChildren === false;
   $('ensemble-join').disabled = roomBusy || !drive.connected;
   $('ensemble-pick').disabled = roomBusy || !drive.connected || !config.apiKey || !config.projectNumber;
@@ -246,7 +247,10 @@ function renderRoom() {
   $('library-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
   $('home-button').disabled = savingQuick || trackSaving || room?.role === 'lead';
   $('drive-button').disabled = savingQuick || trackSaving || Boolean(room);
-  $('ensemble-button').disabled = savingQuick || trackSaving;
+  $('ensemble-button').disabled = savingQuick || trackSaving || Boolean(song.offline);
+  $('offline-save').hidden = !song.folder || isDraftSong(song.folder) || Boolean(room) || editingChart;
+  $('offline-save').disabled = savingOffline || Boolean(loadJob) || savingQuick || trackSaving;
+  $('home-offline').disabled = Boolean(room) || roomBusy;
   $('edit').disabled = !canEditSong() || !canEditChart();
   $('chart-import').disabled = $('edit').disabled;
   $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
@@ -311,7 +315,7 @@ function newRoom() {
 }
 
 async function createRoom() {
-  if (roomBusy || room || !root || !drive.connected || !player.duration || isDraftSong(song.folder)) return;
+  if (roomBusy || room || !root || !drive.connected || !player.duration || song.offline || isDraftSong(song.folder)) return;
   pauseLocal();
   roomBusy = true;
   roomError = '';
@@ -1463,6 +1467,7 @@ async function saveVisualChart() {
 }
 
 function canUseFile(file) {
+  if (song.offline) return false;
   return file ? file.capabilities?.canEdit !== false && file.isAppAuthorized !== false
     : song.folder?.capabilities?.canAddChildren !== false;
 }
@@ -1694,6 +1699,7 @@ function renderSong() {
   if (!loadJob) setSongLoadStatus();
   $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
   const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
+  if (song.offline) meta.push('Offline');
   $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
   $('export').disabled = !song.folder || song.folder.capabilities?.canAddChildren === false;
   $('edit').disabled = !canEditSong() || !canEditChart();
@@ -1737,7 +1743,10 @@ function renderLibrary() {
       : root ? 'Kansiossa ei näy biisejä.' : 'Valitse bändin kansio Drive-asetuksissa.';
     $('songs').append(el('p', 'empty', message));
   }
-  $('side-foot').replaceChildren();
+  const offline = el('button', 'button small', 'Offline-biisit');
+  offline.onclick = showOfflineSongs;
+  offline.disabled = Boolean(room) || roomBusy;
+  $('side-foot').replaceChildren(offline);
   if (root) {
     const button = el('button', 'button small', 'Avaa biisikansio');
     button.onclick = () => { $('library').close(); void pickSong(); };
@@ -1766,7 +1775,9 @@ function renderPage() {
   $('home-intro').hidden = onLibrary;
   $('home-library').hidden = !onLibrary;
   $('library-close').hidden = onLibrary;
-  $('home-drive-label').textContent = drive.connected ? 'Valitse Drive-kansio' : 'Yhdistä Drive';
+  $('drive-note').hidden = !config.clientId || drive.connected;
+  $('home-drive-label').textContent = drive.connected ? 'Valitse reenis-kansio' :
+    readLocal(folderKey)?.id ? 'Yhdistä Drive uudelleen' : 'Yhdistä Drive';
   document.body.classList.toggle('landing', home && !onLibrary);
 }
 
@@ -1819,7 +1830,7 @@ async function selectedRoot(folder) {
   importDraft = null;
   library = [];
   writeLocal(folderKey, { id: root.id, key: root.resourceKey || drive.keys.get(root.id) });
-  if (location.hash !== '#demo') showSongSelection(emptySong);
+  if (location.hash !== '#demo' && !song.offline && !loadJob) showSongSelection(emptySong);
   await refreshLibrary();
 }
 
@@ -1829,8 +1840,121 @@ function setSongLoadStatus(message = '') {
   status.textContent = message;
 }
 
-async function openSong(folder, promptIfMissing = true) {
-  if (!drive.connected) return showDrive();
+let shellReady = prepareOffline();
+const originals = new WeakMap();
+let savingOffline = false;
+
+async function saveOfflineCopy() {
+  if (savingOffline || !song.folder || isDraftSong(song.folder) || loadJob || editingChart) return;
+  const id = song.id;
+  const data = cleanSheet(song);
+  const tracks = [...player.tracks];
+  if (songStorage?.incomplete) return notify('Kaikkia raitoja ei saatu ladattua. Avaa biisi uudelleen ennen tallennusta.');
+  if (!drive.connected && tracks.some(track => !originals.has(track.buffer) || (track.midiId && !track.midiFile))) {
+    return showDrive('Yhdistä Drive ladataksesi uudet raidat ja MIDI-tiedostot.');
+  }
+  savingOffline = true;
+  const button = $('offline-save');
+  button.disabled = true;
+  button.textContent = 'Tallennetaan…';
+  try {
+    if (!await shellReady) {
+      shellReady = prepareOffline();
+      throw new Error('Sovellusta ei saatu talteen. Avaa julkaistu Reenis verkossa tavallisessa selainikkunassa ja yritä uudelleen.');
+    }
+    const copies = [];
+    for (const { id, name, fileName, icon, color, buffer, midiId, midiName, midiFile } of tracks) {
+      button.textContent = 'Tallennetaan ' + (copies.length + 1) + '/' + tracks.length;
+      const audio = originals.get(buffer) ?? await (await drive.media({ id })).blob();
+      const midi = midiFile ?? (midiId ? await (await drive.media({ id: midiId })).blob() : null);
+      copies.push({ id, name, fileName, icon, color, audio, midiName, midiFile: midi });
+    }
+    await storeOfflineSong({ id, data, tracks: copies });
+    notify(data.title + ' · Offline-kopio valmis (' + copies.length + ' raitaa). Avaa se kohdasta Offline-biisit.');
+  } catch (error) {
+    notify(error.name === 'QuotaExceededError' ? 'Tallennustila loppui. Poista vanhoja offline-kopioita ja yritä uudelleen.'
+      : 'Offline-kopiota ei tallennettu. ' + friendlyError(error));
+  } finally {
+    savingOffline = false;
+    button.textContent = 'Tallenna offline';
+    renderRoom();
+  }
+}
+
+async function showOfflineSongs() {
+  if (room || roomBusy || savingChart || savingQuick || trackSaving) return;
+  $('library').close();
+  const status = $('offline-status');
+  const list = $('offline-list');
+  list.replaceChildren();
+  status.textContent = 'Haetaan kopioita…';
+  if (!$('offline').open) $('offline').showModal();
+  try {
+    const songs = await offlineSongs();
+    status.textContent = songs.length ? '' : 'Avaa julkaistu biisi Drivesta ja valitse Tallenna offline.';
+    for (const { id, title, count, saved } of songs.sort((a,b) => a.title.localeCompare(b.title, 'fi'))) {
+      const row = el('div', 'offline-row');
+      const open = el('button', 'song-item');
+      open.append(el('strong', '', title), el('small', '', count + ' raitaa · ' + new Date(saved).toLocaleString('fi')));
+      open.onclick = () => {
+        $('offline').close();
+        void openOfflineSong(id);
+      };
+      const remove = el('button', 'button small', 'Poista');
+      remove.setAttribute('aria-label', 'Poista offline-kopio ' + title);
+      remove.onclick = async () => {
+        if (!confirm('Poistetaanko offline-kopio ”' + title + '” tältä laitteelta?')) return;
+        try {
+          await removeOfflineSong(id);
+          if ($('offline').open) await showOfflineSongs();
+        } catch { status.textContent = 'Poistaminen epäonnistui.'; }
+      };
+      row.append(open, remove);
+      list.append(row);
+    }
+  } catch { status.textContent = 'Selain ei sallinut laitteen tallennustilan käyttöä.'; }
+}
+
+async function openOfflineSong(id) {
+  if (room || roomBusy) return;
+  loadJob?.abort();
+  const job = loadJob = new AbortController();
+  player.pause();
+  renderPage();
+  renderRoom();
+  setSongLoadStatus('Avataan offline-biisiä…');
+  try {
+    const copy = await offlineSong(id);
+    if (!copy) throw new Error('Kopiota ei löytynyt laitteelta.');
+    const tracks = [];
+    for (const { audio, ...metadata } of copy.tracks) {
+      if (job.signal.aborted) return;
+      setSongLoadStatus(copy.data.title + ' · ' + (tracks.length + 1) + '/' + copy.tracks.length);
+      const buffer = await player.context().decodeAudioData(await audio.arrayBuffer());
+      tracks.push(newTrack(metadata.fileName || metadata.name, buffer, metadata));
+    }
+    if (job.signal.aborted) return;
+    updateSongUrl(null, { hash: '' });
+    showSongSelection({ ...copy.data, id, offline: true }, tracks);
+  } catch (error) {
+    if (!job.signal.aborted) notify('Offline-biisiä ei voitu avata. ' + friendlyError(error));
+  } finally {
+    if (loadJob === job) {
+      loadJob = null;
+      renderSong();
+    }
+  }
+}
+
+async function openSong(folder) {
+  if (!drive.connected) {
+    showDrive();
+    if (config.clientId && globalThis.google?.accounts?.oauth2) {
+      await authorize();
+      if (drive.connected && !$('drive-dialog').open && library.some(entry => entry.id === folder.id)) return openSong(folder);
+    }
+    return;
+  }
   if (editingChart) setChartEditing(false);
   loadJob?.abort();
   const job = new AbortController();
@@ -1857,11 +1981,6 @@ async function openSong(folder, promptIfMissing = true) {
     const files = await drive.children(folder);
     if (job.signal.aborted) return;
     const { configFile, sheetFile, lyricsFile } = findSongFiles(files);
-    if (!lyricsFile && !files.some(isAudio) && promptIfMissing && !drive.canReadAll && config.apiKey && config.projectNumber) {
-      const picked = await drive.pick(config, { parent: folder.id, sharedDrive: Boolean(folder.driveId) });
-      if (job.signal.aborted) return;
-      if (picked.length) return await openSong(folder, false);
-    }
     const [settings, chart] = await Promise.all([
       configFile ? drive.media(configFile, job.signal, true).then(response => response.json()) : {},
       lyricsFile ? drive.media(lyricsFile, job.signal, true)
@@ -1879,9 +1998,11 @@ async function openSong(folder, promptIfMissing = true) {
         const { file, metadata } = inputs[index];
         try {
           const response = await drive.media(file, job.signal);
-          const bytes = await response.arrayBuffer();
+          const original = await response.blob();
+          const bytes = await original.arrayBuffer();
           if (job.signal.aborted) return;
           const buffer = await player.context().decodeAudioData(bytes);
+          originals.set(buffer, original);
           tracks[index] = newTrack(file.name, buffer, { ...metadata, id: file.id });
         } catch {
           // Leave the failed track's slot empty so the others keep their order.
@@ -1897,7 +2018,7 @@ async function openSong(folder, promptIfMissing = true) {
     const buffers = tracks.filter(Boolean);
     const missing = inputs.filter((_, index) => !tracks[index]).map(({ file }) => file.name);
     song = { ...data, id: folder.id, folder };
-    songStorage = { configFile, sheetFile, lyricsFile, settings };
+    songStorage = { configFile, sheetFile, lyricsFile, settings, incomplete: missing.length > 0 };
     updateSongUrl(folder);
     resetTrackPlayback(buffers);
     waveform = peaksFor(buffers, player.duration);
@@ -2137,7 +2258,7 @@ async function pickSongFiles(folder) {
   if (!drive.connected) return showDrive();
   try {
     const picked = await drive.pick(config, { parent: folder.id, sharedDrive: Boolean(folder.driveId) });
-    if (picked.length) await openSong(folder, false);
+    if (picked.length) await openSong(folder);
   } catch (error) { notify(friendlyError(error)); }
 }
 
@@ -2324,13 +2445,14 @@ function showDrive(message = '') {
 function renderDriveDialog() {
   $('drive-state').textContent = drive.connected
     ? (root ? 'Valittu kansio: ' + root.name : 'Valitse bändin pääkansio tai luo uusi kansio.')
-    : config.clientId ? 'Yhdistä Google-tili, jolla on oikeus bändin Drive-kansioon.'
+    : config.clientId ? 'Reenis pyytää koko Driven lukuoikeuden ja oikeuden käsitellä sovelluksella avattuja tai luotuja tiedostoja. Valitse bändin kansio yhdistämisen jälkeen.'
       : 'Drive-yhteyttä ei ole määritetty tähän julkaisuun.';
   $('authorize').hidden = drive.connected || !config.clientId;
   $('pick-root').hidden = !drive.connected;
   $('make-root').hidden = !drive.connected;
-  $('allow-read').hidden = !drive.connected || drive.canReadAll;
-  $('disconnect').hidden = !drive.connected;
+  $('disconnect').hidden = !drive.connected && !readLocal(folderKey)?.id;
+  $('remember-row').hidden = !drive.connected;
+  $('remember-device').checked = drive.remember;
 }
 
 async function restoreRoot(folderId) {
@@ -2373,7 +2495,7 @@ async function restoreSongFromUrl() {
     }
     if (token !== drive.token || href !== location.href || song.id || loadJob) return;
     if (!folder) throw new Error('Linkin biisikansiota ei löydy.');
-    await openSong(folder, false);
+    await openSong(folder);
   } catch (error) {
     if (!song.id && !loadJob && href === location.href) {
       notify('Biisiä ei voitu avata linkistä. ' + friendlyError(error));
@@ -2392,7 +2514,7 @@ async function restoreDriveSelection() {
 async function openDefaultSession() {
   const selected = root;
   const eligible = () => selected && selected === root && drive.connected && !song.id && !loadJob &&
-    !room && !inviteId && !songRouteFromUrl() && location.hash !== '#demo';
+    !room && !$('offline').open && !inviteId && !songRouteFromUrl() && location.hash !== '#demo';
   if (!eligible()) return;
   try {
     const active = await activeBandSession(drive, selected);
@@ -2404,7 +2526,7 @@ async function openDefaultSession() {
   }
 }
 
-async function authorize(extended = false) {
+async function authorize() {
   if (!config.clientId) return;
   if (!globalThis.google?.accounts?.oauth2) {
     try {
@@ -2415,7 +2537,7 @@ async function authorize(extended = false) {
   }
   try {
     $('drive-error').textContent = '';
-    await drive.authorize(config.clientId, extended);
+    await drive.authorize(config.clientId, !readLocal(folderKey));
     if (isDraftSong(song.folder)) {
       const viewer = await drive.accountId().catch(() => null);
       if (!canSeeSongFolder(song.folder, viewer)) openHome();
@@ -2542,7 +2664,13 @@ $('ensemble-copy').onclick = async () => {
   catch { field.focus(); field.select(); }
 };
 $('drive-button').onclick = () => showDrive();
-$('home-drive').onclick = () => showDrive();
+$('home-offline').onclick = showOfflineSongs;
+$('offline-save').onclick = saveOfflineCopy;
+$('home-drive').onclick = () => {
+  if (drive.connected) return $('pick-root').onclick();
+  showDrive();
+  if (config.clientId && globalThis.google?.accounts?.oauth2) return authorize();
+};
 $('home-button').onclick = () => openHome(true);
 $('home-demo').onclick = event => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -2728,6 +2856,11 @@ $('count-in').checked = countPreference?.start === true;
 $('count-between').checked = countPreference?.between === true;
 $('count-in').onchange = countPreferenceChanged;
 $('count-between').onchange = countPreferenceChanged;
+$('speed').replaceChildren(...playbackRates.map(rate => {
+  const option = el('option', '', Math.round(rate * 100) + ' %');
+  option.value = String(rate);
+  return option;
+}));
 $('speed').onchange = event => changeTempo(Number(event.target.value));
 $('seek').oninput = event => seek(Number(event.target.value));
 $('follow').onchange = () => updateTime(true);
@@ -2803,7 +2936,6 @@ editor.onsubmit = async event => {
 };
 
 $('authorize').onclick = () => authorize();
-$('allow-read').onclick = () => authorize(true);
 
 $('pick-root').onclick = async () => {
   if (!config.apiKey || !config.projectNumber) {
@@ -2831,8 +2963,16 @@ $('make-root').onclick = async function () {
   finally { this.disabled = false; }
 };
 
+$('remember-device').onchange = event => {
+  try { drive.rememberDevice(event.target.checked); }
+  catch {
+    $('drive-error').textContent = 'Selain ei sallinut istunnon tallentamista.';
+    renderDriveDialog();
+  }
+};
 $('disconnect').onclick = () => {
   drive.disconnect();
+  writeLocal(folderKey, null);
   root = null;
   library = [];
   importDraft = null;
@@ -2887,15 +3027,22 @@ new ResizeObserver(() => {
   fitLyricTracks($('score'));
 }).observe($('score'));
 const connected = drive.restoreAuthorization(config.clientId);
+if (config.clientId && globalThis.navigator?.onLine !== false) void drive.prepareIdentity().catch(() => {});
 if (location.hash === '#demo') openDemo();
 else showSongSelection(emptySong);
 if (location.hash === '#nuotit') setSongView(true);
 inviteId = roomId(new URLSearchParams(location.hash.slice(1)).get('yhteissoitto') ?? '');
-if (connected) {
+if (connected && globalThis.navigator?.onLine !== false) {
   void restoreDriveSelection().then(() => {
     if (inviteId) showEnsemble();
   });
 } else if (inviteId) showEnsemble();
+
+window.addEventListener('online', () => {
+  shellReady = prepareOffline();
+  if (config.clientId) void drive.prepareIdentity().catch(() => {});
+  if (drive.connected && !song.id && !loadJob && !room && !$('offline').open) void restoreDriveSelection();
+});
 
 window.addEventListener('popstate', () => {
   if (room?.role === 'lead' || savingChart || savingQuick || trackSaving) return;

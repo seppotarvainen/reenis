@@ -28,7 +28,8 @@ await writeFile(new URL('config.mjs', output), 'export const googleConfig = ' + 
 // modules from different builds when it loads a new copy of the HTML.
 const files = (await readdir(source)).filter(name => /\.(?:mjs|css)$/.test(name)).sort();
 const contents = await Promise.all(files.map(name => readFile(new URL(name, output), 'utf8')));
-const hash = createHash('sha256');
+const [template, worker] = await Promise.all(['index.html', 'sw.js'].map(name => readFile(new URL(name, source), 'utf8')));
+const hash = createHash('sha256').update(template).update(worker);
 for (const [index, name] of files.entries()) hash.update(name + '\0' + contents[index] + '\0');
 const revision = '?v=' + hash.digest('hex').slice(0, 16);
 await Promise.all(files.map((name, index) => {
@@ -36,6 +37,9 @@ await Promise.all(files.map((name, index) => {
   const code = contents[index].replace(/(\bfrom ['"]\.\/[^'"\r\n]+\.mjs)(['"])/g, '$1' + revision + '$2');
   return writeFile(new URL(name, output), code);
 }));
-const html = (await readFile(new URL('index.html', source), 'utf8'))
+const html = template
   .replace(/(\b(?:href|src)="\.\/(?:style\.css|app\.mjs))"/g, '$1' + revision + '"');
 await Promise.all(['index.html', '404.html'].map(name => writeFile(new URL(name, output), html)));
+
+const manifest = { version: revision, files: files.map(name => name + revision) };
+await writeFile(new URL('sw.js', output), worker.replace('/* build */ null', JSON.stringify(manifest)));

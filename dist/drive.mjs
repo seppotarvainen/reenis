@@ -64,23 +64,56 @@ export class Drive {
     return account.promise;
   }
 
+  get deviceKey() {
+    return authorizationKey + ':' + this.clientId;
+  }
+
+  get remember() {
+    try { return localStorage.getItem(this.deviceKey + ':remember') === 'yes'; }
+    catch { return false; }
+  }
+
+  rememberDevice(enabled) {
+    if (enabled) localStorage.setItem(this.deviceKey + ':remember', 'yes');
+    else localStorage.removeItem(this.deviceKey + ':remember');
+    localStorage.removeItem(this.deviceKey);
+    this.saveAuthorization();
+  }
+
+  saveAuthorization() {
+    const value = JSON.stringify({ clientId: this.clientId, token: this.token,
+      expires: this.expires, canReadAll: this.canReadAll });
+    if (this.remember) {
+      localStorage.setItem(this.deviceKey, value);
+      sessionStorage.removeItem(authorizationKey);
+      const key = this.deviceKey;
+      setTimeout(() => {
+        try { if (localStorage.getItem(key) === value) localStorage.removeItem(key); } catch {}
+      }, Math.max(0, this.expires - Date.now())).unref?.();
+    } else sessionStorage.setItem(authorizationKey, value);
+  }
+
   restoreAuthorization(clientId) {
+    this.clientId = clientId;
     if (!clientId) return false;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(authorizationKey));
+      const storage = this.remember ? localStorage : sessionStorage;
+      const key = this.remember ? this.deviceKey : authorizationKey;
+      const saved = JSON.parse(storage.getItem(key));
       if (!saved || saved.clientId !== clientId || typeof saved.token !== 'string' ||
-          !saved.token || !Number.isFinite(saved.expires) || saved.expires <= Date.now()) {
-        sessionStorage.removeItem(authorizationKey);
+          !saved.token || saved.canReadAll !== true || !Number.isFinite(saved.expires) || saved.expires <= Date.now()) {
+        storage.removeItem(key);
         return false;
       }
       this.token = saved.token;
       this.expires = saved.expires;
-      this.canReadAll = saved.canReadAll === true;
+      this.canReadAll = true;
+      if (this.remember) this.saveAuthorization();
       return true;
     } catch { return false; }
   }
 
-  authorize(clientId, requestRead = false) {
+  authorize(clientId, chooseAccount = false) {
     if (this.authorizing) return this.authorizing;
     if (!globalThis.google?.accounts?.oauth2) {
       return Promise.reject(new Error('Google latautuu. Yritä hetken kuluttua uudelleen.'));
@@ -89,30 +122,34 @@ export class Drive {
     this.authorizing = new Promise((resolve, reject) => {
       oauth.initTokenClient({
         client_id: clientId,
-        scope: requestRead ? FILE + ' ' + READ : FILE,
-        include_granted_scopes: requestRead,
+        scope: FILE + ' ' + READ,
+        include_granted_scopes: true,
         callback: response => {
-          if (response.error || !oauth.hasGrantedAllScopes(response, FILE)) {
-            reject(new Error(response.error_description || 'Anna reenikselle lupa käyttää valittuja tiedostoja.'));
+          if (response.error || !response.access_token || !(Number(response.expires_in) > 15) ||
+              !oauth.hasGrantedAllScopes(response, FILE, READ)) {
+            reject(new Error(response.error_description || 'Hyväksy molemmat Drive-luvat, jotta Reenis voi lukea myös jaetun kansion raidat.'));
             return;
           }
           this.token = response.access_token;
           this.expires = Date.now() + Math.max(0, Number(response.expires_in) - 15) * 1000;
-          this.canReadAll = oauth.hasGrantedAllScopes(response, READ);
-          try {
-            sessionStorage.setItem(authorizationKey, JSON.stringify({
-              clientId, token: this.token, expires: this.expires, canReadAll: this.canReadAll
-            }));
-          } catch { /* The connection still works without storage. */ }
+          this.clientId = clientId;
+          this.canReadAll = true;
+          try { this.saveAuthorization(); } catch { /* Allow in-memory use. */ }
           resolve();
         },
         error_callback: () => reject(new Error('Google-yhteyttä ei avattu. Salli ponnahdusikkuna ja yritä uudelleen.'))
-      }).requestAccessToken({ prompt: requestRead ? '' : 'select_account' });
+      }).requestAccessToken({ prompt: chooseAccount ? 'select_account' : '' });
     }).finally(() => { this.authorizing = null; });
     return this.authorizing;
   }
 
-  disconnect() {
+  disconnect(forget = true) {
+    try {
+      if (forget || JSON.parse(localStorage.getItem(this.deviceKey))?.token === this.token) {
+        localStorage.removeItem(this.deviceKey);
+      }
+      if (forget) localStorage.removeItem(this.deviceKey + ':remember');
+    } catch { /* Storage may be unavailable. */ }
     this.token = null;
     this.expires = 0;
     this.canReadAll = false;
@@ -186,7 +223,7 @@ export class Drive {
     const response = await fetch(url, { ...options, headers });
     if (!response.ok) {
       const message = (await response.json().catch(() => null))?.error?.message;
-      if (response.status === 401 && token === this.token) this.disconnect();
+      if (response.status === 401 && token === this.token) this.disconnect(false);
       if (response.status === 403) throw new Error('Google Drive ei sallinut toimintoa. Tarkista kansion ja tiedoston oikeudet. ' + (message || ''));
       if (response.status === 404) throw new Error('Drive-tiedostoa ei löydy tai sitä ei ole avattu reenikselle.');
       throw new Error(message || 'Google Drive vastasi virheellä (' + response.status + ').');
