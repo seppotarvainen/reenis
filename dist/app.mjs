@@ -3,7 +3,7 @@ import { quickChartSource, dragQuickChord } from './chart-quick.mjs';
 import { ChartEditor } from './chart-edit.mjs';
 import { DriveSession, SessionTakenError, bandSessionFile, activeBandSession, SESSION_NAME,
   projectRoom, roomId, roomLink, leadTime, playbackRates } from './ensemble.mjs';
-import { Player, demo, demoTracks, peaksFor } from './audio.mjs';
+import { Player, resumePlayback, demo, demoTracks, peaksFor } from './audio.mjs';
 import { stretchTracks } from './stretch.mjs';
 import { loopRange, trackIcons, trackColors, trackAppearance, beatPulse,
   chartTimeline, sectionRepeatCue } from './practice.mjs';
@@ -218,6 +218,7 @@ function renderRoom() {
   const guest = room?.role === 'guest';
   document.body.classList.toggle('session-guest', guest);
   $('ensemble-active').hidden = !active;
+  $('ensemble-active').setAttribute('aria-label', guest ? 'Yhteissoitto' : 'Ohjaaja');
   $('ensemble-role').textContent = guest ? 'Yhteissoitto' : 'Ohjaaja';
   $('ensemble-setup').hidden = active;
   $('ensemble-controls').hidden = !active;
@@ -252,7 +253,7 @@ function renderRoom() {
   $('offline-save').disabled = savingOffline || Boolean(loadJob) || savingQuick || trackSaving;
   $('home-offline').disabled = Boolean(room) || roomBusy;
   $('edit').disabled = !canEditSong() || !canEditChart();
-  $('chart-import').disabled = $('edit').disabled;
+  $('chart-import').disabled = savingChart || $('edit').disabled;
   $('transpose').disabled = !song.id || Boolean(loadJob) || savingQuick ||
     !chart?.rows.some(row => row.bars?.some(bar => bar.words.some(word => word.chord)));
   $('timing').disabled = !canEditSettings();
@@ -568,7 +569,7 @@ async function scheduleRoomPlay(withCount) {
   renderPracticeControls();
   try {
     const ctx = player.context();
-    await ctx.resume();
+    await resumePlayback(ctx);
     const loop = player.loop;
     const position = loop && (player.position < loop.start || player.position >= loop.end)
       ? loop.start : player.position >= player.duration ? 0 : player.position;
@@ -819,16 +820,21 @@ async function loadScore() {
   }
 }
 
+function setMixerView(active) {
+  document.body.classList.toggle('mixing', active);
+  $('mix').setAttribute('aria-pressed', active);
+  $('lyrics-view').setAttribute('aria-pressed', !active && $('score-panel').hidden);
+  $('score-view').setAttribute('aria-pressed', !active && !$('score-panel').hidden);
+  if (!active) requestAnimationFrame(() => { fitSheetTracks(); redrawScore(); });
+}
+
 function setSongView(notation) {
   if (notation) closeQuickEdit();
   $('sheet').hidden = notation;
   $('score-panel').hidden = !notation;
   $('chart-title').textContent = notation ? 'Nuotit' : 'Sanat ja soinnut';
-  $('edit').hidden = notation;
-  $('timing').hidden = notation;
-  $('export').hidden = notation;
-  $('lyrics-view').setAttribute('aria-pressed', !notation);
-  $('score-view').setAttribute('aria-pressed', notation);
+  setMixerView(false);
+
   if (notation) {
     refreshScoreTracks();
     void loadScore();
@@ -899,6 +905,7 @@ function applyPerformanceText() {
 function setPerformance(active) {
   if (active) closeQuickEdit();
   if (active === document.body.classList.contains('performance')) return;
+  setMixerView(false);
   document.body.classList.toggle('performance', active);
   $('performance-text').hidden = !active;
   if (!active) $('performance-text').open = false;
@@ -907,7 +914,10 @@ function setPerformance(active) {
   updateQuickAvailability();
   $('performance').setAttribute('aria-pressed', active);
   $('performance').firstElementChild.replaceChildren(icon(active ? 'collapse' : 'expand'));
-  $('performance-label').textContent = active ? 'Poistu soittotilasta' : 'Soittotila';
+  const label = active ? 'Poistu soittotilasta' : 'Soittotila';
+  $('performance-label').textContent = label;
+  $('performance').title = label;
+  $('performance').setAttribute('aria-label', label);
   updateTime(true);
 }
 
@@ -1435,13 +1445,14 @@ function setChartEditing(active) {
   } else {
     renderRoom();
     updateTime(true);
-    $('edit').focus();
+    $('more').focus();
   }
 }
 
 async function saveVisualChart() {
   if (!editingChart || savingChart) return;
   savingChart = true;
+  $('chart-import').disabled = true;
   $('chart-save').disabled = true;
   $('chart-cancel').disabled = true;
   $('chart-transpose').disabled = true;
@@ -1459,6 +1470,7 @@ async function saveVisualChart() {
     renderChartDraftStatus();
   } finally {
     savingChart = false;
+    $('chart-import').disabled = $('edit').disabled;
     $('chart-save').disabled = false;
     $('chart-cancel').disabled = false;
     $('chart-transpose').disabled = false;
@@ -1524,7 +1536,7 @@ function renderTracks() {
       mixer.mix();
       if (!guest) return;
       if (track.mute) syncGuestAudio();
-      else void guestPlayer.context(player.context()).resume().then(syncGuestAudio,
+      else void resumePlayback(guestPlayer.context(player.context())).then(syncGuestAudio,
         error => notify('Yhteissoiton ääni ei käynnistynyt. ' + friendlyError(error)));
     };
     displayMute();
@@ -1698,7 +1710,7 @@ async function publishSong() {
 function renderSong() {
   if (!loadJob) setSongLoadStatus();
   $('song-title').textContent = song.id ? song.title : 'Valitse biisi';
-  const meta = song.id ? [song.bpm + ' BPM', song.meter, player.tracks.length + (player.tracks.length === 1 ? ' raita' : ' raitaa')] : [];
+  const meta = song.id ? [song.bpm + ' BPM', song.meter] : [];
   if (song.offline) meta.push('Offline');
   $('song-meta').replaceChildren(...meta.map(text => el('span', '', text)));
   $('export').disabled = !song.folder || song.folder.capabilities?.canAddChildren === false;
@@ -1775,6 +1787,9 @@ function renderPage() {
   $('home-intro').hidden = onLibrary;
   $('home-library').hidden = !onLibrary;
   $('library-close').hidden = onLibrary;
+  $('library-more').hidden = !onLibrary;
+  if (home || loadJob) setMixerView(false);
+  if (onLibrary || !home) endIntro();
   $('drive-note').hidden = !config.clientId || drive.connected;
   $('home-drive-label').textContent = drive.connected ? 'Valitse reenis-kansio' :
     readLocal(folderKey)?.id ? 'Yhdistä Drive uudelleen' : 'Yhdistä Drive';
@@ -2699,9 +2714,9 @@ $('text-size-reset').onclick = () => {
 };
 $('performance').onclick = () => setPerformance(!document.body.classList.contains('performance'));
 $('lyrics-view').onclick = () => setSongView(false);
-$('score-view').onclick = () => {
-  if ($('score-panel').hidden) setSongView(true);
-};
+$('score-view').onclick = () => setSongView(true);
+$('mix').onclick = () => { closeQuickEdit(); setMixerView(true); };
+window.matchMedia?.('(min-width: 901px)').addEventListener?.('change', () => setMixerView(false));
 $('score-text').checked = readLocal(scoreTextKey) === true;
 $('score-text').onchange = event => {
   writeLocal(scoreTextKey, event.target.checked);
@@ -2714,7 +2729,10 @@ $('score-track').onchange = () => {
 };
 $('add-track').onclick = () => openTrackEditor();
 $('search').oninput = renderLibrary;
-$('edit').onclick = () => setChartEditing(true);
+$('edit').onclick = () => {
+  setSongView(false);
+  setChartEditing(true);
+};
 
 const transposeDialog = $('transpose-dialog');
 const transposeForm = $('transpose-form');
@@ -2792,43 +2810,27 @@ transposeForm.onsubmit = event => {
 };
 
 $('chart-import').onclick = () => {
-  if ($('chart-import').disabled) return;
+  if (!editingChart || savingChart || $('chart-import').disabled) return;
   closeQuickEdit();
   $('chart-import-text').value = '';
   $('chart-import-error').textContent = '';
-  const replacing = Boolean(song.chart.trim());
+  const replacing = Boolean(song.chart.trim()) || chartDraftChanged;
   $('chart-import-replace').hidden = !replacing;
-  $('chart-import-save').textContent = replacing ? 'Korvaa sanat ja soinnut' : 'Tuo';
+  $('chart-import-save').textContent = 'Tuo editoriin';
   $('chart-import-dialog').showModal();
 };
-$('chart-import-dialog').addEventListener('cancel', event => {
-  if (busy) event.preventDefault();
-});
-$('chart-import-form').onsubmit = async event => {
+$('chart-import-form').onsubmit = event => {
   event.preventDefault();
-  if (busy || !canEditSong() || !canEditChart()) return;
-  const input = $('chart-import-text');
-  const errorText = $('chart-import-error');
-  const source = input.value.trim();
-  if (!parseChart(source).count) {
-    errorText.textContent = 'Lisää vähintään yksi tahti.';
-    return;
-  }
-  const submit = $('chart-import-save');
-  busy = true;
-  submit.disabled = true;
-  input.readOnly = true;
-  errorText.textContent = '';
+  if (!editingChart || savingChart || busy) return;
+  const source = $('chart-import-text').value.trim();
   try {
-    await saveChart(source);
+    if (!parseChart(source).count) throw new Error('Lisää vähintään yksi tahti.');
+    visualEditor.open(source, song.meter, song.barsPerRow);
+    visualEditor.render();
+    rememberChartDraft();
     $('chart-import-dialog').close();
   } catch (error) {
-    errorText.textContent = friendlyError(error);
-    if (!drive.connected && song.folder) showDrive('Yhdistä Drive uudelleen ja jatka tuontia.');
-  } finally {
-    busy = false;
-    submit.disabled = false;
-    input.readOnly = false;
+    $('chart-import-error').textContent = friendlyError(error);
   }
 };
 $('timing').onclick = () => { if (canEditSettings()) openEditor('edit'); };
@@ -2992,6 +2994,23 @@ $('export').onclick = async function () {
   finally { this.disabled = !song.folder || song.folder.capabilities?.canAddChildren === false; }
 };
 
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  const guest = room?.role === 'guest';
+  const current = guest ? guestPlayer : player;
+  const ctx = current.ctx;
+  if (!current.playing || !ctx || !['interrupted', 'suspended'].includes(ctx.state)) return;
+  try {
+    await resumePlayback(ctx);
+    if (guest && room?.role === 'guest') {
+      stopGuestAudio();
+      syncGuestAudio();
+    }
+  } catch {
+    notify(guest ? 'Avaa raita uudelleen mikseristä.' : 'Ääni keskeytyi. Pysäytä toisto ja paina Toista uudelleen.');
+  }
+});
+
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') &&
       document.body.classList.contains('performance')) {
@@ -3026,6 +3045,46 @@ new ResizeObserver(() => {
   redrawScore();
   fitLyricTracks($('score'));
 }).observe($('score'));
+// The menu is available both on the library home and inside a song.
+function showOptions(libraryOnly) {
+  $('options').classList.toggle('library-options', libraryOnly);
+  if (!$('menu').open) $('menu').showModal();
+}
+$('more').onclick = () => showOptions(false);
+$('library-more').onclick = () => showOptions(true);
+$('menu').addEventListener('click', event => {
+  if (event.target === $('menu') || event.target.closest('#options button')) $('menu').close();
+}, true);
+
+// A single pass leaves the coloured waveform behind the wordmark.
+const rhythm = $('rhythm');
+const hero = $('home-intro');
+const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+function runIntro(){
+  hero.classList.remove('paused');
+  hero.classList.add('running');
+  rhythm.setAttribute('aria-label','Pysäytä animaatio');
+}
+function endIntro(){
+  hero.classList.remove('running','paused');
+  rhythm.setAttribute('aria-label','Toista animaatio uudelleen');
+}
+function motionSetting(){
+  rhythm.disabled = Boolean(reduced?.matches);
+  if(rhythm.disabled) endIntro();
+}
+motionSetting();
+reduced?.addEventListener?.('change',motionSetting);
+if(!rhythm.disabled)runIntro();
+rhythm.addEventListener('animationend',e=>{
+  if(e.animationName==='across')endIntro();
+});
+rhythm.onclick=()=>{
+  if (!hero.classList.contains('running')) return runIntro();
+  rhythm.setAttribute('aria-label',hero.classList.toggle('paused')?'Jatka animaatiota':'Pysäytä animaatio');
+};
+$('home-demo').addEventListener('click',endIntro);
+
 const connected = drive.restoreAuthorization(config.clientId);
 if (config.clientId && globalThis.navigator?.onLine !== false) void drive.prepareIdentity().catch(() => {});
 if (location.hash === '#demo') openDemo();

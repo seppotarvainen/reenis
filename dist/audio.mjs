@@ -1,5 +1,18 @@
 import { pianoMidi } from './midi.mjs';
 
+// Request music playback on supported browsers, including iOS Safari.
+// Optional Audio Session support must never prevent Web Audio playback.
+export async function resumePlayback(context) {
+  try {
+    const session = globalThis.navigator?.audioSession;
+    if (session && session.type !== 'playback') session.type = 'playback';
+  } catch { /* Continue with the browser's default audio routing. */ }
+  await context.resume();
+  if (context.state && context.state !== 'running') {
+    throw new Error('Selain keskeytti äänen. Paina Toista uudelleen.');
+  }
+}
+
 export class Player {
   constructor() {
     this.position = 0;
@@ -73,7 +86,7 @@ export class Player {
   async start(withCount = false, startAt) {
     if (!this.duration || this.playing) return;
     const context = this.context();
-    await context.resume();
+    await resumePlayback(context);
     if (this.playing || !this.duration) return;
     if (this.loop && (this.position < this.loop.start || this.position >= this.loop.end)) {
       this.position = this.loop.start;
