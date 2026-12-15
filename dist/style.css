@@ -441,7 +441,7 @@ body.session-guest .player { grid-template-columns: auto minmax(0, 1fr); }
 .edit-lyric-piece:active { cursor: grabbing; }
 .lyric-drop-marker { top: 0; bottom: 0; }
 .edit-beat-grid { position: absolute; inset: 0; display: flex; pointer-events: none; }
-.edit-beat-grid span { flex: 1 1 0; display: flex; align-items: end; min-width: 0; border-left: 1px solid var(--line); color: var(--muted); padding-left: 2px; font-size: .62rem; background: linear-gradient(var(--line), var(--line)) center bottom / 1px 5px no-repeat; }
+.edit-beat-grid span { flex: 1 1 0; display: flex; align-items: end; min-width: 0; border-left: 1px solid var(--line); color: var(--muted); padding-left: 2px; font-size: .62rem; background: linear-gradient(var(--line), var(--line)) center bottom / 1px 6px no-repeat, linear-gradient(var(--line), var(--line)) 25% bottom / 1px 3px no-repeat, linear-gradient(var(--line), var(--line)) 75% bottom / 1px 3px no-repeat; }
 .edit-measure textarea, .edit-measure-mirror {
   display: block; width: 100%; box-sizing: border-box; font: inherit; line-height: 1.3;
   white-space: pre-wrap; overflow-wrap: anywhere; padding: 3px 0; border: 0;
@@ -655,3 +655,15 @@ body.landing{background:#101419}
 #shell-status[data-ready="true"] { color:var(--mint); }
 #shell-status[data-ready="false"] { color:var(--orange); }
 @media(max-height:550px) and (min-width:630px){ .install-link,.drive-note { grid-column:2; margin-top:0; } }
+
+#quick-lock {position:relative;display:grid;place-items:center;flex:none;width:44px;height:46px;padding:0;background:transparent;border:0;color:var(--orange);touch-action:manipulation}
+#quick-lock::before {content:'';position:absolute;inset:5px 4px;background:#ffa36121;border:1px solid #ffa36191;border-radius:8px}
+#quick-lock svg {width:20px;height:20px;stroke-width:1.9;position:relative}
+#quick-lock[aria-pressed=false] {color:var(--mint)}
+#quick-lock[aria-pressed=false]::before {background:#90efbf0e;border-color:#90efbf35}
+#quick-lock[aria-pressed=true] .unlocked, #quick-lock[aria-pressed=false] .locked,
+.performance #quick-lock, .mixing #quick-lock {display:none}
+#lock-status {position:absolute;right:6px;top:7px;z-index:10;color:var(--orange);padding:9px 13px;border:1px solid currentColor;background:#14191ffa;border-radius:8px;pointer-events:none;font-size:.875rem;font-weight:600;box-shadow:0 4px 14px #0005}
+.quick-available ~ #lock-status {color:var(--mint)}
+@media(max-width:390px){.view-switch button,#mix{padding-inline:3px;font-size:.88rem}}
+@media(max-width:365px){.song-meta{display:none}}

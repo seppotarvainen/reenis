@@ -325,6 +325,7 @@ async function createRoom() {
   try {
     await next.create(root, { id: song.id, title: song.title, duration: player.duration }, player.now());
     room = next;
+    lockQuickEditing(true);
     notify('Yhteissoittosessio luotiin. Kopioi kutsulinkki bändille.');
   } catch (error) {
     next.close();
@@ -363,6 +364,7 @@ async function joinRoom(id, canJoin = () => true) {
     }
     if (next.signal.command.mode === 'ended') throw new Error('Ohjaaja on lopettanut tämän session.');
     room = next;
+    lockQuickEditing(true);
     setGuestTracks(player.tracks);
     next.onSignal = onSignal;
     inviteId = null;
@@ -821,6 +823,7 @@ async function loadScore() {
 }
 
 function setMixerView(active) {
+  if (active) lockQuickEditing(true);
   document.body.classList.toggle('mixing', active);
   $('mix').setAttribute('aria-pressed', active);
   $('lyrics-view').setAttribute('aria-pressed', !active && $('score-panel').hidden);
@@ -831,6 +834,7 @@ function setMixerView(active) {
 function setSongView(notation) {
   if (notation) closeQuickEdit();
   $('sheet').hidden = notation;
+  if (notation) lockQuickEditing(true); else updateQuickAvailability();
   $('score-panel').hidden = !notation;
   $('chart-title').textContent = notation ? 'Nuotit' : 'Sanat ja soinnut';
   setMixerView(false);
@@ -903,7 +907,7 @@ function applyPerformanceText() {
 }
 
 function setPerformance(active) {
-  if (active) closeQuickEdit();
+  if (active) lockQuickEditing(true);
   if (active === document.body.classList.contains('performance')) return;
   setMixerView(false);
   document.body.classList.toggle('performance', active);
@@ -1287,12 +1291,40 @@ function renderSheet(resetScroll = true) {
   updateQuickAvailability();
 }
 
+let quickLocked = true;
+let lockTimer;
+function lockQuickEditing(locked, announce = false) {
+  quickLocked = locked;
+  clearTimeout(seekClick);
+  closeQuickEdit();
+  clearTimeout(lockTimer);
+  const control = $('quick-lock');
+  control.setAttribute('aria-pressed',String(locked));
+  control.title = locked ? 'Avaa pikamuokkaus' : 'Lukitse pikamuokkaus';
+  const status = $('lock-status');
+  status.hidden = !announce;
+  if (announce) {
+    status.textContent = locked ? 'Pikamuokkaus lukittu' : 'Pikamuokkaus käytössä';
+    lockTimer = setTimeout(() => {status.hidden = true;}, 1500);
+  }
+  updateQuickAvailability();
+}
+$('quick-lock').onclick = () => {
+  if (savingQuick || !canEditSong() || !canEditChart()) return;
+  lockQuickEditing(!quickLocked, true);
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !quickLocked) lockQuickEditing(true);
+});
+
 function canQuickEdit() {
-  return !editingChart && !savingQuick && !document.body.classList.contains('performance') &&
+  return !quickLocked && !$('sheet').hidden && !document.body.classList.contains('mixing') && !editingChart && !savingQuick && !document.body.classList.contains('performance') &&
     canEditSong() && canEditChart();
 }
 
 function updateQuickAvailability() {
+  $('quick-lock').disabled = !canEditSong() || !canEditChart();
+  $('quick-lock').hidden = $('sheet').hidden || !song.id || Boolean(room) || Boolean(song.offline);
   const ready = canQuickEdit();
   $('sheet').classList.toggle('quick-available', ready);
   for (const chord of $('sheet').querySelectorAll('[data-chord]')) {
@@ -1409,6 +1441,7 @@ function clearChartDraft() {
 }
 
 function setChartEditing(active) {
+  if (active) lockQuickEditing(true);
   if (active) {
     if ($('edit').disabled || editingChart || starting || tempoJob) return;
     closeQuickEdit();
@@ -1805,6 +1838,7 @@ function showSongSelection(selection, tracks = []) {
   loadJob = null;
   cancelAnimationFrame(frame);
   song = selection;
+  lockQuickEditing(true);
   songStorage = null;
   resetTrackPlayback(tracks);
   waveform = peaksFor(player.tracks, player.duration);
@@ -2038,6 +2072,7 @@ async function openSong(folder) {
     if (job.signal.aborted || drive.token !== token) return;
     const buffers = tracks.filter(Boolean);
     const missing = inputs.filter((_, index) => !tracks[index]).map(({ file }) => file.name);
+    lockQuickEditing(true);
     song = { ...data, id: folder.id, folder };
     songStorage = { configFile, sheetFile, lyricsFile, settings, incomplete: missing.length > 0 };
     updateSongUrl(folder);
@@ -2378,6 +2413,7 @@ async function createSong(data, audioFiles) {
   const folder = await drive.setAppProperties(draft.folder.id, { reenisState: 'ready' });
   verifyTarget();
   cancelAnimationFrame(frame);
+  lockQuickEditing(true);
   song = { ...data, title: songTitle(folder.name), id: folder.id, folder, trackSettings: {} };
   songStorage = { configFile, sheetFile, lyricsFile: sheetFile, settings };
   updateSongUrl(folder);

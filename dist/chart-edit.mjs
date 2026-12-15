@@ -130,16 +130,20 @@ export function splitBar(bar, pipe) {
   return next;
 }
 
-function keepInstrumentalBeats(bar, beats) {
-  if (bar.text.trim()) return;
+// Resolve legacy text anchors before editing changes the text or chord count.
+function keepChordBeats(bar, beats) {
   bar.chords.forEach((chord, index) => {
-    chord.beat ??= chordBeat(chord, index, bar.chords.length, beats);
+    chord.beat ??= chordBeatInBar(bar, chord, index, beats);
   });
 }
 
+function editorBeat(rect, x, beats) {
+  return beatAtPoint(rect, x, beats, 4);
+}
+
 export function moveChartChord(bar, chord, destination, { at = 0, beat }, beats, destinationBeats = beats) {
-  keepInstrumentalBeats(bar, beats);
-  if (destination !== bar) keepInstrumentalBeats(destination, destinationBeats);
+  keepChordBeats(bar, beats);
+  if (destination !== bar) keepChordBeats(destination, destinationBeats);
   bar.chords.splice(bar.chords.indexOf(chord), 1);
   destination.chords.push({ name: chord.name, at, beat });
 }
@@ -154,7 +158,7 @@ export function moveLyricPieces(bar, index, requestedBeat, beats, selection = { 
   if (!pieces[index]) return false;
   const shift = lyricShift(pieces, index, requestedBeat, beats, selection);
   if (!shift) return false;
-  bar.chords.forEach((chord, index) => { chord.beat ??= chordBeatInBar(bar, chord, index, beats); });
+  keepChordBeats(bar, beats);
   let previousBeat = 1;
   bar.lyricTiming = pieces.flatMap(({ at, beat }, pieceIndex) => {
     if (pieceIndex >= selection.start && pieceIndex <= selection.end) beat += shift;
@@ -182,7 +186,7 @@ export class ChartEditor {
       const { bar, chord, position } = this.selected;
       if (chord) chord.name = name;
       else {
-        keepInstrumentalBeats(bar, this.beatsFor(bar));
+        keepChordBeats(bar, this.beatsFor(bar));
         bar.chords.push({ name, ...position });
       }
       this.dialog.close();
@@ -192,7 +196,7 @@ export class ChartEditor {
     this.chordInput.oninput = () => this.chordInput.setCustomValidity('');
     chordDialog.querySelector('[data-remove-chord]').onclick = () => {
       const { bar, chord } = this.selected;
-      keepInstrumentalBeats(bar, this.beatsFor(bar));
+      keepChordBeats(bar, this.beatsFor(bar));
       bar.chords.splice(bar.chords.indexOf(chord), 1);
       this.dialog.close();
       this.render();
@@ -582,6 +586,7 @@ export class ChartEditor {
       if (this.lyricSelection?.bar === bar) this.selectLyrics(null);
       const value = input.value.replace(/[\r\n]+/g, ' ');
       if (value !== input.value) input.value = value;
+      keepChordBeats(bar, this.beatsFor(bar));
       updateBarLyrics(bar, value);
       if (value.startsWith('# ')) {
         const index = row.bars.indexOf(bar);
@@ -624,12 +629,16 @@ export class ChartEditor {
     };
     track.onclick = event => {
       if (event.target !== track) return;
-      const { at, beat } = this.chordTarget(bar, box, event.clientX, event.clientY);
+      const { at, beat } = this.chordTarget(bar, box, event.clientX);
       this.editChord(bar, null, { at, beat });
     };
-    const add = this.control('+', 'edit-add-chord', () => this.editChord(bar, null,
-      bar.lyricTiming || !bar.text.trim() ? { at: 0, beat: 1 } : { at: Math.max(0, Math.min(bar.text.length, input.selectionStart - (input.value.startsWith('@1: ') ? 4 : 0))) }));
-    add.title = 'Lisää sointu kohdistimen kohdalle';
+    const add = this.control('+', 'edit-add-chord', () => {
+      const beats = this.beatsFor(bar);
+      const used = new Set(bar.chords.map((chord, i) => chordBeatInBar(bar, chord, i, beats)));
+      const beat = Array.from({ length: beats }, (_, i) => i + 1).find(n => !used.has(n)) ?? 1;
+      this.editChord(bar, null, { at: 0, beat });
+    });
+    add.title = 'Lisää sointu ensimmäiselle vapaalle iskulle';
     add.setAttribute('aria-label', add.title);
     const edge = document.createElement('div');
     edge.className = 'edit-barline';
@@ -813,13 +822,14 @@ export class ChartEditor {
         return;
       }
       const beats = this.beatsFor(bar);
-      const requested = beatAtPoint(rect, pointer.clientX, beats, 4);
+      const requested = editorBeat(rect, pointer.clientX, beats);
       beat = pieces[index].beat + lyricShift(pieces, index, requested, beats, selection);
       box.placement.append(marker);
       marker.style.left = ((beat - 1) / beats * 100) + '%';
     };
     const finish = pointer => {
       if (pointer.pointerId !== pointerId) return;
+      if (pointer.type === 'pointerup' && dragging) move(pointer);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
@@ -844,32 +854,25 @@ export class ChartEditor {
       input.style.height = 'auto';
       input.style.height = input.scrollHeight + 'px';
     } else input.style.height = mirror.offsetHeight + 'px';
-    const range = document.createRange();
     const laneEnds = [];
     const width = track.clientWidth;
-    const instrumental = !bar.text.trim();
-    const timed = instrumental || bar.lyricTiming;
-    if (timed) {
-      const grid = document.createElement('div');
-      grid.className = 'edit-beat-grid';
-      grid.setAttribute('aria-hidden', 'true');
-      for (let beat = 1; beat <= beats; beat++) {
-        const label = document.createElement('span');
-        label.textContent = String(beat);
-        grid.append(label);
-      }
-      track.append(grid);
+    const grid = document.createElement('div');
+    grid.className = 'edit-beat-grid';
+    grid.setAttribute('aria-hidden', 'true');
+    for (let beat = 1; beat <= beats; beat++) {
+      const label = document.createElement('span');
+      label.textContent = String(beat);
+      grid.append(label);
     }
+    track.append(grid);
     const positions = bar.chords.map((chord, index) => {
-      const beat = instrumental || chord.beat !== undefined || bar.lyricTiming
-        ? chordBeatInBar(bar, chord, index, beats) : undefined;
-      const left = beat === undefined ? this.anchor(box, range, chord.at).left - mirror.getBoundingClientRect().left
-        : width * (beat - 1) / beats;
+      const beat = chordBeatInBar(bar, chord, index, beats);
+      const left = width * (beat - 1) / beats;
       return { chord, beat, left };
     }).sort((a, b) => a.left - b.left);
     for (const { chord, beat, left } of positions) {
       const button = this.control(chord.name, 'edit-chord', () => this.editChord(bar, chord));
-      button.title = chord.name + (beat === undefined ? '' : ' · Isku ' + beat.toLocaleString('fi')) +
+      button.title = chord.name + ' · Isku ' + beat.toLocaleString('fi') +
         ' · Muokkaa painamalla tai siirrä vetämällä';
       track.append(button);
       const x = Math.max(0, Math.min(left, width - button.offsetWidth));
@@ -880,14 +883,8 @@ export class ChartEditor {
       button.style.top = (1 + lane * 20) + 'px';
       button.onpointerdown = event => this.startDrag(event, bar, chord, button);
     }
-    track.style.height = (Math.max(25, laneEnds.length * 20 + 3) + (timed ? 13 : 0)) + 'px';
+    track.style.height = (Math.max(25, laneEnds.length * 20 + 3) + 13) + 'px';
     mirror.style.top = (input.hidden ? box.placement.offsetTop : input.offsetTop) + 'px';
-  }
-
-  anchor(box, range, offset) {
-    range.setStart(box.mirror.firstChild, offset);
-    range.collapse(true);
-    return range.getBoundingClientRect();
   }
 
   editChord(bar, chord, position) {
@@ -899,33 +896,10 @@ export class ChartEditor {
     this.chordInput.select();
   }
 
-  caretTarget(box, x, y) {
-    const range = document.createRange();
-    const rect = box.mirror.getBoundingClientRect();
-    const targetY = Math.min(rect.bottom - 1, Math.max(rect.top + 1, y));
-    let best = Infinity;
-    let target = { offset: 0, x: rect.left };
-    for (let offset = 0; offset < box.mirror.textContent.length; offset++) {
-      const anchor = this.anchor(box, range, offset);
-      const vertical = Math.max(0, anchor.top - targetY, targetY - anchor.bottom);
-      const distance = vertical * rect.width + Math.abs(anchor.left - x);
-      if (distance < best) {
-        best = distance;
-        target = { offset, x: anchor.left };
-      }
-    }
-    return target;
-  }
-
-  chordTarget(bar, box, x, y) {
-    const timedLyrics = bar.lyricTiming;
-    if (bar.text.trim() && !timedLyrics) {
-      const target = this.caretTarget(box, x, y);
-      return { at: target.offset, x: target.x };
-    }
+  chordTarget(bar, box, x) {
     const rect = box.track.getBoundingClientRect();
     const beats = this.beatsFor(bar);
-    const beat = beatAtPoint(rect, x, beats);
+    const beat = editorBeat(rect, x, beats);
     return { at: 0, beat, x: rect.left + rect.width * (beat - 1) / beats };
   }
 
@@ -952,13 +926,14 @@ export class ChartEditor {
       }
       const [dest, box] = entry;
       const rect = box.frame.getBoundingClientRect();
-      const { x, ...position } = this.chordTarget(dest, box, pointer.clientX, pointer.clientY);
+      const { x, ...position } = this.chordTarget(dest, box, pointer.clientX);
       target = { dest, position };
       box.frame.append(marker);
       marker.style.left = (x - rect.left) + 'px';
     };
     const finish = pointer => {
       if (pointer.pointerId !== event.pointerId) return;
+      if (pointer.type === 'pointerup' && moving) move(pointer);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
